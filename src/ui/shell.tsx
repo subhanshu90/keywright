@@ -89,7 +89,7 @@ export function TopBar({ ready }: { ready: boolean }) {
         )}
         <button
           onClick={() => setPaletteOpen(true)}
-          className="flex h-9 items-center gap-2 rounded-[11px] px-2.5 text-fg-3 transition-colors hover:bg-ink/[0.06] hover:text-fg-2"
+          className="flex h-9 items-center gap-2 rounded-[11px] px-2.5 text-fg-3 transition-colors hover:bg-ink/[0.06] hover:text-fg-2 pointer-coarse:hidden"
           aria-label="Open command menu"
         >
           <Command size={15} />

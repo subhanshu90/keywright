@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The start screen fits phones, and browsers without USB access get a button to send or copy the link instead of
+  buttons that can't work there.
+
 ## 0.1.0
 
 First public release. Supports the Portronics Hydra 10.

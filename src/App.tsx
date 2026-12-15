@@ -29,7 +29,7 @@ type Screen = Page | 'connect';
 const BESIDE = 'left-10 right-[460px] max-xl:right-[408px]';
 const FULL = 'left-10 right-10';
 const SCREENS: Record<Screen, { view: View; mode: StageMode; frame: string; titled?: boolean; Overlay?: FC; Inspector?: FC }> = {
-  connect: { view: 'hero', mode: 'connect', frame: 'top-[72px] left-[12vw] right-[12vw] bottom-[47vh] max-lg:[@media(max-height:780px)]:bottom-[55vh] [@media(max-height:500px)]:!left-[54vw] [@media(max-height:500px)]:!right-4 [@media(max-height:500px)]:!bottom-[16vh]', Overlay: Connect },
+  connect: { view: 'hero', mode: 'connect', frame: 'top-[72px] left-[12vw] right-[12vw] bottom-[47vh] max-lg:[@media(max-height:780px)]:bottom-[55vh] [@media(max-height:500px)]:!left-[54vw] [@media(max-height:500px)]:!right-4 [@media(max-height:500px)]:!bottom-[16vh] max-md:portrait:!left-4 max-md:portrait:!right-4 max-md:portrait:!top-[72px] max-md:portrait:!bottom-auto max-md:portrait:h-[28svh]', Overlay: Connect },
   dashboard: { view: 'hero', mode: 'hero', frame: 'top-[150px] left-[8vw] right-[8vw] bottom-[268px]', Overlay: Overview },
   keys: { view: 'top', mode: 'keys', frame: `top-[150px] bottom-[104px] ${BESIDE}`, titled: true, Overlay: KeysOverlay, Inspector: KeysInspector },
   macros: { view: 'top', mode: 'firmware', frame: `top-[150px] bottom-[58vh] ${BESIDE}`, titled: true, Overlay: MacrosOverlay, Inspector: MacrosInspector },
