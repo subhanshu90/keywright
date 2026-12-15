@@ -1,0 +1,29 @@
+# Pushing a tag like v0.1.0 publishes a release with the built site and the notes from CHANGELOG.md.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+      - name: Package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && zip -qr "../keywright-$TAG.zip" .)
+          awk -v v="${TAG#v}" '$0 ~ "^## " v {p=1; next} /^## /{p=0} p' CHANGELOG.md > notes.md
+          gh release create "$TAG" "keywright-$TAG.zip" --title "Keywright $TAG" --notes-file notes.md

@@ -1,0 +1,293 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter/opsz.css";
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
+  Keywright design language.
+  Graphite (dark) and Porcelain (light): almost colourless surfaces, quiet hairlines, one ink colour.
+  The only real colour comes from the keyboard's own lighting, which tints the room (--ambient).
+  Components use theme tokens only; the light theme swaps the token values on <html data-theme="light">.
+*/
+
+@theme {
+  --font-sans: "Inter Variable", "Segoe UI Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
+
+  /* surfaces, back to front */
+  --color-bg: #09090b;
+  --color-s1: #111113;
+  --color-s2: #18181b;
+  --color-s3: #202024;
+  --color-s4: #2a2a2f;
+
+  /* type */
+  --color-fg: #f3f2ef;
+  --color-fg-2: #b6b4ae;
+  --color-fg-3: #8a8882;
+  --color-fg-4: #5c5b55;
+
+  /* overlays and hairlines are drawn in "ink": white on graphite, near-black on porcelain */
+  --color-ink: #ffffff;
+
+  /* semantic */
+  --color-mint: #7ee2a8;
+  --color-amber: #f2c14e;
+  --color-rose: #ff7a6b;
+
+  --radius-panel: 28px;
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+
+  --animate-shimmer: shimmer 2.2s linear infinite;
+  --animate-breathe: breathe 2.8s ease-in-out infinite;
+
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+  @keyframes breathe {
+    0%, 100% { opacity: 0.55; transform: scale(1); }
+    50% { opacity: 0; transform: scale(2.6); }
+  }
+}
+
+@layer base {
+  :root {
+    --ink-rgb: 255 255 255;
+    --fg-rgb: 243 242 239;
+    --ambient: 243 242 239;
+    --ambient-fill: rgb(var(--ambient));
+    --primary-hover: #ffffff;
+    --shadow-strength: 1;
+    color-scheme: dark;
+  }
+  [data-theme="light"] {
+    --color-bg: #f1f0ed;
+    --color-s1: #ffffff;
+    --color-s2: #f8f7f4;
+    --color-s3: #ecebe7;
+    --color-s4: #ffffff;
+    --color-fg: #141416;
+    --color-fg-2: #45444a;
+    --color-fg-3: #69686e;
+    --color-fg-4: #a4a3a8;
+    --color-ink: #141416;
+    --color-mint: #1c9a58;
+    --color-amber: #b0731a;
+    --color-rose: #d2443a;
+    --ink-rgb: 20 20 22;
+    --fg-rgb: 20 20 22;
+    --primary-hover: #2c2c31;
+    color-scheme: light;
+  }
+
+  html, body, #root { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-feature-settings: "cv05", "calt";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+  }
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+  ::selection { background: rgb(var(--ambient) / 0.28); }
+  :focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+  button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  button:disabled { cursor: default; }
+  * { scrollbar-width: thin; scrollbar-color: rgb(var(--ink-rgb) / 0.14) transparent; }
+
+  /* theme switch: the new theme is revealed in a circle from the switch (see ui/theme.ts) */
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+}
+
+@layer components {
+  /* ---------------------------------------------------------------- the stage */
+
+  /* A soft key light that follows the keyboard, tinted by its lighting. */
+  .stage-backdrop {
+    --fx: 50%;
+    --fy: 42%;
+    position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    background:
+      radial-gradient(ellipse 46% 40% at var(--fx) calc(var(--fy) + 6%), rgb(var(--glow, 243 242 239) / 0.085), transparent 72%),
+      radial-gradient(ellipse 64% 58% at var(--fx) calc(var(--fy) - 4%), #1c1c1f 0%, #121214 38%, #0b0b0d 70%, #08080a 100%);
+  }
+  [data-theme="light"] .stage-backdrop {
+    background:
+      radial-gradient(ellipse 46% 40% at var(--fx) calc(var(--fy) + 8%), rgb(var(--glow, 255 255 255) / 0.22), transparent 72%),
+      radial-gradient(ellipse 72% 64% at var(--fx) calc(var(--fy) - 6%), #ffffff 0%, #f8f7f4 36%, #edece8 70%, #e4e3df 100%);
+  }
+  .stage-backdrop::after {
+    content: ""; position: absolute; inset: 0; opacity: 0.05; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  [data-theme="light"] .stage-backdrop::after { opacity: 0.035; mix-blend-mode: multiply; }
+  .stage-vignette {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background:
+      linear-gradient(to bottom, rgb(8 8 10 / 0.85), transparent 120px),
+      radial-gradient(ellipse 120% 90% at 50% 45%, transparent 60%, rgb(0 0 0 / 0.55));
+  }
+  [data-theme="light"] .stage-vignette {
+    background:
+      linear-gradient(to bottom, rgb(241 240 237 / 0.9), transparent 110px),
+      radial-gradient(ellipse 120% 90% at 50% 45%, transparent 62%, rgb(60 54 44 / 0.08));
+  }
+
+  /* ---------------------------------------------------------------- surfaces */
+
+  /* Floating panels: smoked glass on graphite, frosted porcelain in light. */
+  .material {
+    background: linear-gradient(180deg, rgb(22 22 25 / 0.78), rgb(15 15 17 / 0.82));
+    -webkit-backdrop-filter: blur(30px) saturate(1.15);
+    backdrop-filter: blur(30px) saturate(1.15);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.055),
+      0 0 0 1px rgb(255 255 255 / 0.065),
+      0 24px 70px -24px rgb(0 0 0 / 0.75),
+      0 2px 6px rgb(0 0 0 / 0.25);
+  }
+  [data-theme="light"] .material {
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.8), rgb(251 250 248 / 0.84));
+    -webkit-backdrop-filter: blur(30px) saturate(1.4);
+    backdrop-filter: blur(30px) saturate(1.4);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      0 0 0 1px rgb(20 20 22 / 0.07),
+      0 24px 64px -28px rgb(60 52 40 / 0.28),
+      0 2px 6px rgb(60 52 40 / 0.05);
+  }
+  .well {
+    background: rgb(0 0 0 / 0.28);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5), inset 0 0 0 1px rgb(255 255 255 / 0.045);
+  }
+  [data-theme="light"] .well {
+    background: rgb(20 20 22 / 0.045);
+    box-shadow: inset 0 1px 2px rgb(20 20 22 / 0.07), inset 0 0 0 1px rgb(20 20 22 / 0.05);
+  }
+  .hair { box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.07); }
+  .divide-hair > * + * { border-top: 1px solid rgb(var(--ink-rgb) / 0.07); }
+  .rule { height: 1px; background: rgb(var(--ink-rgb) / 0.07); }
+  .scrim { background: rgb(0 0 0 / 0.5); }
+  [data-theme="light"] .scrim { background: rgb(40 36 30 / 0.18); }
+
+  /* ---------------------------------------------------------------- controls */
+
+  .btn-primary {
+    background: var(--color-fg); color: var(--color-bg);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 8px 24px -10px rgb(var(--fg-rgb) / 0.35);
+  }
+  .btn-primary:hover { background: var(--primary-hover); }
+  [data-theme="light"] .btn-primary { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 8px 22px -10px rgb(20 20 22 / 0.55); }
+  .btn-secondary {
+    background: var(--color-s3); color: var(--color-fg);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(var(--ink-rgb) / 0.07);
+  }
+  .btn-secondary:hover { background: var(--color-s4); }
+  [data-theme="light"] .btn-secondary { box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgb(20 20 22 / 0.1), 0 1px 2px rgb(20 20 22 / 0.06); }
+
+  .thumb {
+    background: var(--color-s4);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 2px 8px -2px rgb(0 0 0 / 0.6);
+  }
+  [data-theme="light"] .thumb { box-shadow: 0 0 0 1px rgb(20 20 22 / 0.06), 0 2px 6px -1px rgb(20 20 22 / 0.14); }
+
+  .nav-track { background: rgb(0 0 0 / 0.3); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); }
+  [data-theme="light"] .nav-track { background: rgb(255 255 255 / 0.55); box-shadow: inset 0 0 0 1px rgb(20 20 22 / 0.07), 0 1px 2px rgb(20 20 22 / 0.04); }
+  .nav-pill { background: rgb(255 255 255 / 0.09); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07); }
+  [data-theme="light"] .nav-pill { background: #ffffff; box-shadow: 0 0 0 1px rgb(20 20 22 / 0.06), 0 2px 6px -1px rgb(20 20 22 / 0.12); }
+
+  .switch-track { background: rgb(var(--ink-rgb) / 0.1); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5); }
+  [data-theme="light"] .switch-track { box-shadow: inset 0 1px 2px rgb(20 20 22 / 0.12); }
+  .switch-track[data-state="checked"] { background: var(--color-fg); }
+
+  .tooltip {
+    background: var(--color-s4); color: var(--color-fg);
+    box-shadow: 0 0 0 1px rgb(var(--ink-rgb) / 0.08), 0 10px 30px -10px rgb(0 0 0 / 0.9);
+  }
+  [data-theme="light"] .tooltip { background: #141416; color: #f3f2ef; box-shadow: 0 10px 30px -12px rgb(20 20 22 / 0.5); }
+
+  .kbd {
+    background: rgb(var(--ink-rgb) / 0.07);
+    box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.4), inset 0 0 0 1px rgb(var(--ink-rgb) / 0.06);
+  }
+  [data-theme="light"] .kbd { background: #fff; box-shadow: inset 0 -1px 0 rgb(20 20 22 / 0.12), inset 0 0 0 1px rgb(20 20 22 / 0.1); }
+
+  /* Physical keycap, used for the library and the selected-key preview. */
+  .keycap {
+    position: relative;
+    background: linear-gradient(180deg, #2c2c31 0%, #202024 55%, #1b1b1f 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.09),
+      inset 0 -3px 0 rgb(0 0 0 / 0.32),
+      0 0 0 1px rgb(0 0 0 / 0.55),
+      0 6px 14px -8px rgb(0 0 0 / 0.9);
+    transition-property: box-shadow, background-color, color;
+    transition-duration: 160ms;
+    transition-timing-function: var(--ease-snappy);
+  }
+  .keycap:hover { background: linear-gradient(180deg, #333339 0%, #26262b 55%, #202025 100%); }
+  [data-theme="light"] .keycap {
+    background: linear-gradient(180deg, #ffffff 0%, #f7f6f3 60%, #efeeea 100%);
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      inset 0 -3px 0 rgb(20 20 22 / 0.07),
+      0 0 0 1px rgb(20 20 22 / 0.1),
+      0 5px 12px -8px rgb(20 20 22 / 0.35);
+  }
+  [data-theme="light"] .keycap:hover { background: linear-gradient(180deg, #ffffff 0%, #f1f0ec 60%, #e8e7e2 100%); }
+  .keycap[aria-pressed="true"], .keycap[data-active="true"] {
+    background: linear-gradient(180deg, #f6f5f2 0%, #e4e2dd 100%);
+    color: #0c0c0e;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.9),
+      inset 0 -3px 0 rgb(0 0 0 / 0.14),
+      0 0 0 1px rgb(255 255 255 / 0.3),
+      0 8px 28px -8px rgb(var(--ambient) / 0.55);
+  }
+  [data-theme="light"] .keycap[aria-pressed="true"], [data-theme="light"] .keycap[data-active="true"] {
+    background: linear-gradient(180deg, #2d2d32 0%, #161618 100%);
+    color: #f3f2ef;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.14),
+      inset 0 -3px 0 rgb(0 0 0 / 0.4),
+      0 0 0 1px rgb(0 0 0 / 0.6),
+      0 8px 22px -8px rgb(20 20 22 / 0.5);
+  }
+
+  /* ---------------------------------------------------------------- type */
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--color-fg-3);
+  }
+  .display {
+    font-weight: 600;
+    letter-spacing: -0.038em;
+    line-height: 0.98;
+  }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .scroll-fade {
+    mask-image: linear-gradient(to bottom, transparent, black 16px, black calc(100% - 24px), transparent);
+  }
+  .hscroll-fade {
+    mask-image: linear-gradient(to right, transparent, black 24px, black calc(100% - 48px), transparent);
+  }
+  .no-scrollbar { scrollbar-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}

@@ -1,0 +1,25 @@
+name: Support for another keyboard
+description: Ask for a keyboard to be added
+labels: [keyboard]
+body:
+  - type: markdown
+    attributes:
+      value: In the app, connect the keyboard, run **Scan this keyboard** on the Device page and save the report. Please don't attach firmware backups; they contain the maker's code.
+  - type: input
+    id: name
+    attributes:
+      label: Brand and model
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Identify report
+      description: Paste or attach the JSON file.
+    validations:
+      required: true
+  - type: textarea
+    id: photo
+    attributes:
+      label: A photo of the keyboard from above
+      description: Helps with drawing the layout.

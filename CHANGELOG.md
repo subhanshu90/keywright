@@ -1,0 +1,18 @@
+# Changelog
+
+## 0.1.0
+
+First public release. Supports the Portronics Hydra 10.
+
+- Key mapping for the base and Fn layers of both on-board profiles: keys, shortcuts, media, mouse, power,
+  macros, and the keyboard's own lighting, connection and profile functions. One-click suggestions such as a
+  screenshot key.
+- Lighting: 20 effects with colour, speed, brightness and direction, editable effect colours, and five per-key
+  layouts painted on the 3D keyboard.
+- Macro recorder for the keyboard's 32 on-board slots.
+- Key tester with press counts, switch chatter, a heat map and rollover.
+- Full firmware backups, taken automatically before the first change, with compare and restore.
+- Profiles can be copied, exported and imported.
+- Read-only identification of other keyboards with the same chip.
+- Firmware+ (experimental): an optional firmware add-on for live battery, charging, Fn lock and backlight
+  control, with a guide for installing and removing it.

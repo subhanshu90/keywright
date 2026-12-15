@@ -1,0 +1,35 @@
+name: Problem
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: keyboard
+    attributes:
+      label: Keyboard
+      placeholder: Portronics Hydra 10, USB 258A:0049
+    validations:
+      required: true
+  - type: dropdown
+    id: plus
+    attributes:
+      label: Is Firmware+ installed?
+      options: ['No', 'Yes']
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and system
+      placeholder: Chrome 159 on Windows 11
+  - type: textarea
+    id: log
+    attributes:
+      label: Protocol log
+      description: From the bottom of the Device page, if the keyboard was connected. Never attach firmware backups.

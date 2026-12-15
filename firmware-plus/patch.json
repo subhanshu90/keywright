@@ -1,0 +1,73 @@
+{
+  "name": "Hydra 10 Firmware+ v1",
+  "target": "Portronics Hydra 10, SH68F90A/BYK916, USB 258A:0049, stock app MD5 (61,440-byte ISP form) 7de8c9367b2c1aa986327edf3549378a",
+  "applies_to": "both the 61,440-byte ISP-form image and the 65,536-byte real-layout image (no patched byte lies in 0x0000-0x0002, 0xB400-0xB7FF or 0xEFFB-0xEFFD)",
+  "require_blank": {
+    "start": "0xB000",
+    "end": "0xB1FF",
+    "value": "00"
+  },
+  "xram_used": "0x0E00-0x0E27 (status block 0x0E00-0x0E1F, variables 0x0E20-0x0E27)",
+  "symbols": {
+    "fp_tag": "0xB000",
+    "fp_get": "0xB004",
+    "get_other": "0xB047",
+    "fp_snap": "0xB051",
+    "snap_loop": "0xB065",
+    "fp_rd": "0xB0C5",
+    "rd_chk": "0xB0CB",
+    "rd_sb": "0xB0D4",
+    "rd_loop": "0xB0D6",
+    "rd_cmp": "0xB0E2",
+    "rd_put": "0xB0E9",
+    "rd_ni": "0xB0F9",
+    "rd_done": "0xB0FC",
+    "fp_set5": "0xB105",
+    "s5_wl": "0xB117",
+    "s5_ok": "0xB121",
+    "s5_rej": "0xB12B",
+    "s5_inc": "0xB12E",
+    "s5_back0": "0xB134",
+    "s5_back": "0xB135",
+    "fp_main": "0xB138",
+    "m_wl": "0xB14E",
+    "m_go": "0xB158",
+    "m_cnt": "0xB18A",
+    "m_done": "0xB190",
+    "fp_wl": "0xB191",
+    "snap_tab": "0xB19B",
+    "fp_end": "0xB1C1"
+  },
+  "patches": [
+    {
+      "address": "0x02BD",
+      "original": "ED 64 05",
+      "new": "02 B1 05",
+      "purpose": "H3 SET feature 5: replaces MOV A,R5 / XRL A,#05 (report-ID test before the IRAM 0x08-0x0F store loop at 0x02C5) with LJMP fp_set5; [05 8B sub] is queued, everything else continues at 0x02C0"
+    },
+    {
+      "address": "0x2739",
+      "original": "78 09 E6",
+      "new": "02 B0 04",
+      "purpose": "H1 GET feature 6: replaces MOV R0,#09 / MOV A,@R0 (pending-command fetch before the 0x83-0x89 range check at 0x273C) with LJMP fp_get; cmd 0x8A returns the status block, others continue at 0x273C"
+    },
+    {
+      "address": "0x76E3",
+      "original": "12 AE 63",
+      "new": "12 B1 38",
+      "purpose": "H4 main loop: replaces LCALL 0xAE63 (scan/key actions) with LCALL fp_main, which calls 0xAE63 and then runs a queued system function through 0x34F8"
+    },
+    {
+      "address": "0x99BA",
+      "original": "30 58 36",
+      "new": "02 B0 C5",
+      "purpose": "H2 EP0 IN copy (0x99A8): replaces JNB bit_2B.0,0x99F3 with LJMP fp_rd; when the 0x8A stream flag is set the 8-byte packet is copied from the XRAM status block instead of flash (MOVC)"
+    },
+    {
+      "address": "0xB000",
+      "original": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "new": "46 57 2B 01 78 09 E6 B4 8A 3D 12 B0 51 90 11 09 74 8A F0 A3 E5 0A F0 A3 E5 0B F0 A3 74 8A F0 A3 E4 F0 A3 F0 A3 F0 90 0C 1A 74 0E F0 A3 74 00 F0 90 0C 0F 74 04 F0 A3 E4 F0 04 90 0C 1E F0 90 0E 24 F0 D2 58 02 2A 0C FF E4 90 0E 24 F0 EF 02 27 3C 90 0E 00 74 46 F0 A3 74 2B F0 A3 74 01 F0 A3 74 20 F0 7E 00 EE 2E FD 90 B1 9B 93 FC ED 04 93 F5 82 8C 83 E0 FF EE 24 04 F5 82 75 83 0E EF F0 0E BE 13 E1 A3 E5 F8 F0 A3 E4 A2 FD 92 E0 A2 FF 92 E1 A2 00 92 E2 A2 3D 92 E3 A2 2E 92 E4 A2 2D 92 E5 A2 4D 92 E6 A2 45 92 E7 F0 A3 E5 20 F0 A3 E5 25 F0 A3 E5 27 F0 A3 E5 28 F0 A3 E5 29 F0 A3 E4 F0 A3 F0 22 20 58 03 02 99 F3 90 0E 24 E0 70 03 02 99 BD 7C 00 EC C3 9D 50 21 E4 BE 0E 0A BF 20 00 50 05 8F 82 8E 83 E0 FA 74 08 2C F5 82 75 83 11 EA F0 0F BF 00 01 0E 0C 80 DA 90 0B EF EE F0 A3 EF F0 22 ED 64 05 70 2B 90 11 01 E0 B4 8B 23 A3 E0 FF 90 B1 91 E4 93 60 10 6F 60 03 A3 80 F6 90 0E 20 EF F0 90 0E 27 80 03 90 0E 23 E0 04 F0 02 04 33 E4 02 02 C0 12 AE 63 90 0E 20 A2 AF C2 AF E0 FF E4 F0 92 AF EF 60 45 90 B1 91 E4 93 60 3E 6F 60 03 A3 80 F6 A2 22 E4 33 90 0E 25 F0 90 0A FC E0 90 0E 26 F0 90 0A FC EF F0 90 0E 21 F0 C2 22 12 34 F8 90 0E 26 E0 90 0A FC F0 90 0E 25 E0 13 92 22 20 4B 02 D2 31 90 0E 22 E0 04 F0 22 01 09 0C 0D 0E 0F 10 12 13 00 03 72 06 CA 03 9E 03 9F 0C 16 03 A0 03 A1 0B 19 03 9C 01 91 01 92 0B 00 0B 18 05 BD 0E 20 0E 21 0E 22 0E 27 0E 23",
+      "purpose": "Firmware+ add-on code and tables (449 bytes, 0xB000-0xB1C0) in blank, never-referenced sector 0x58; see addon.lst"
+    }
+  ]
+}

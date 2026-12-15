@@ -1,0 +1,728 @@
+; Firmware+ v2 listing (fpasm2; every instruction re-decoded with dis8051.decode and matched)
+; section 0xB000-0xB1F4, 501 bytes
+; section 0xAEC0-0xAFFA, 315 bytes
+
+                             ; ===================================================================================================
+                             ; Firmware+ add-on for the Portronics Hydra 10 (Sinowealth SH68F90A / BYK916, 8051), version 2
+                             ;
+                             ; v1 (unchanged behaviour):
+                             ;   GET feature 6 with pending cmd 0x8A   -> status block instead of flash
+                             ;   SET feature 5 [05 8B sub ..]          -> queue one whitelisted system function (sub-code)
+                             ;   main-loop hook                        -> runs the queued function through fn_system_function 0x34F8
+                             ; v2 (new): host-driven per-key lighting ("direct mode")
+                             ;   SET feature 6, 1032 bytes: [06 8D flags tmo 46 2B 00 00] + 357 frame bytes + 667 padding bytes
+                             ;                                         -> one frame, in the layout of the LED frame buffer XRAM 0x01AE
+                             ;   SET feature 5 [05 8D 00 00 00 00]     -> leave direct mode now
+                             ;   While direct mode is on the lighting engine (0x0441) is held, the indicators still paint, and the mode
+                             ;   ends by itself when no frame has arrived for tmo half-periods of the 8-bit tick counter (128 ticks each;
+                             ;   tmo 0 = 32, about 2 s at the inferred 0.495 ms tick).
+                             ;   The command byte is 0x8D, not 0x8C: v1's checks use [05 8C ..] as their example of an unknown command
+                             ;   that must still reach the stock code, and v2 keeps that behaviour.
+                             ;
+                             ; Flash: section A = 0xB000-0xB1FF (sector 0x58: blank, never referenced, outside the host's erase range,
+                             ; holds the "FW+" tag and the v1 code); section B = 0xAEC0-0xAFFF (the blank tail of sector 0x57, behind the
+                             ; last stock instruction at 0xAEBE; never referenced; also outside the host's erase range). See README-v2.md.
+                             ;
+                             ; XRAM: 0x0E00-0x0E27 as v1. v2 adds 0x0E1E/0x0E1F (the status block's formerly reserved bytes become live
+                             ; fields), 0x0E28-0x0E2E (variables) and 0x0E40-0x0FA7 (frame receive buffer). The C51 start-up clears
+                             ; 0x0000-0x0FFF and no stock instruction references 0x0C4F-0x10FF (byte-pattern scan of 0x0000-0xAEBE).
+                             ;
+                             ; Register rules:
+                             ;   * fp_get / fp_set5 / fp_s6 run inside the USB ISR (vector 0x3B -> A72C saves ACC,B,DPTR,PSW,R0-R7,
+                             ;     then 0x927A -> 0x0200). They may use A, B, DPTR, R0-R7 and C freely (bank 0).
+                             ;   * fp_rd replaces the tail of 0x99A8 (called directly from 0x9AB7): only A, C, DPTR, R2, R4, R6, R7.
+                             ;   * fp_main runs in the main loop between LCALL 0xAE63 and LCALL 0x0441; no register is live there.
+                             ;   * fp_eng replaces the first instructions of the engine 0x0441 (called from 0x76E6 and 0x6EEF): it only
+                             ;     uses A and DPTR, which the engine sets itself (CLR A / MOV DPTR,#0x0BD5) before continuing.
+                             ; ===================================================================================================
+                             
+                             SB          EQU 0x0E00          ; 32-byte status snapshot
+                             SB_HI       EQU 0x0E
+                             SB_LO       EQU 0x00
+                             SB_LEN      EQU 0x20
+                             FP_Q        EQU 0x0E20          ; queued sub-code (0 = empty)
+                             FP_LAST     EQU 0x0E21          ; last sub-code executed
+                             FP_EXEC     EQU 0x0E22          ; executed counter
+                             FP_REJ      EQU 0x0E23          ; rejected 0x8B requests
+                             FP_STRM     EQU 0x0E24          ; 1 = the bit-2B.0 EP0 stream comes from SB instead of flash
+                             FP_S242     EQU 0x0E25          ; saved bit 24.2
+                             FP_SAFC     EQU 0x0E26          ; saved XRAM 0x0AFC
+                             FP_ACC      EQU 0x0E27          ; accepted 0x8B requests
+                             TAG_VER     EQU 0x02            ; "FW+" version byte at 0xB000 (v1 = 01)
+                             SB_VER      EQU 0x01            ; status block layout: still 1 (bytes 0x00-0x1D unchanged, 0x1E/0x1F defined)
+                             NSNAP       EQU 19              ; XRAM fields copied by the table loop (offsets 0x04-0x16)
+                             
+                             ; ---- v2 variables
+                             DM_ACT      EQU 0x0E1E          ; status +0x1E: 0 = off, else direct mode on (= timeout in force)
+                             DM_NFR      EQU 0x0E1F          ; status +0x1F: complete frames received (mod 256)
+                             DM_LAST     EQU 0x0E28          ; bit 7 of the tick counter when last looked at
+                             DM_IDLE     EQU 0x0E29          ; half-periods (128 ticks) since the last frame
+                             DM_TMO      EQU 0x0E2A          ; timeout in force, in half-periods; 0 = leave at the next pass
+                             FR_RDY      EQU 0x0E2B          ; 1 = a complete frame waits in FBUF   (ISR sets, main loop clears)
+                             FR_FLG      EQU 0x0E2C          ; its flags          } written by the ISR when a frame header arrives
+                             FR_TMO      EQU 0x0E2D          ; its timeout byte   }
+                             RX_LEFT     EQU 0x0E2E          ; data packets still expected in the frame transfer in progress (0 = none)
+                             FBUF        EQU 0x0E40          ; frame receive buffer, 45 packets x 8 = 360 bytes (0x0E40-0x0FA7)
+                             FLEN        EQU 357             ; 17 channels x 21 bytes (rows 0-6 x R,G,B), the layout of XRAM 0x01AE
+                             FPKT        EQU 45              ; data packets stored (45 x 8 >= FLEN); FBUF's low byte is a multiple of 8
+                             CMD_DM      EQU 0x8D            ; direct-mode command byte (report 5 and report 6)
+                             DEF_TMO     EQU 32              ; default timeout: 32 half-periods = 4096 ticks
+                             
+                             DPL         EQU 0x82
+                             DPH         EQU 0x83
+                             B           EQU 0xF0
+                             EA          EQU 0xAF            ; IE.7
+                             ACC0        EQU 0xE0
+                             F0          EQU 0xD5            ; PSW.5, never used by the stock firmware
+                             B24_2       EQU 0x22            ; bit 24.2: 1 = key released, 0 = pressed (set by 0x6D1F per event)
+                             B2B_0       EQU 0x58            ; bit 2B.0: selects the 0x99BD branch of the EP0 copy routine
+                             B29_3       EQU 0x4B            ; bit 29.3: boot animation pending
+                             B26_1       EQU 0x31            ; bit 26.1: force LED engine re-init
+                             B20_0       EQU 0x00            ; bit 20.0: backlight off
+                             B27_3       EQU 0x3B            ; bit 27.3: engine latched off (Fn+G hold)
+                             B27_5       EQU 0x3D            ; bit 27.5: Fn lock
+                             B25_6       EQU 0x2E            ; bit 25.6: Win lock (mirror of XRAM 0x03A0)
+                             B25_5       EQU 0x2D            ; bit 25.5: key lock (mirror of XRAM 0x03A1)
+                             B29_5       EQU 0x4D            ; bit 29.5: vendor session (0xA5) open
+                             B28_5       EQU 0x45            ; bit 28.5: pairing in progress
+                             F8_5        EQU 0xFD            ; SFR 0xF8 bit 5 (charger / VBUS sense input)
+                             F8_7        EQU 0xFF            ; SFR 0xF8 bit 7 (charge-state input)
+                             
+                             ; original firmware addresses
+                             FW_GET_CONT EQU 0x273C          ; ADD A,#0x7D (cmd range check) after the displaced MOV R0,#9 / MOV A,@R0
+                             FW_EP0_ARM  EQU 0x2A0C          ; ORL 0x97,#0x04 ; RET   (common exit of the GET feature-6 cases)
+                             FW_RD_B0    EQU 0x99BD          ; bit-2B.0 = 1 branch of 0x99A8 (MOVC copy)
+                             FW_RD_NB0   EQU 0x99F3          ; bit-2B.0 = 0 branch of 0x99A8 (MOVC copy)
+                             FW_SET5_JZ  EQU 0x02C0          ; JZ 0x02C5 / LJMP 0x0433 after the displaced MOV A,R5 / XRL A,#5
+                             FW_SET_DONE EQU 0x0433          ; SJMP 0x043A -> ANL 0x9B,#F0 ; ORL 0x97,#04 ; RET (status stage)
+                             FW_EP0_STS  EQU 0x043A          ; ANL 0x9B,#F0 ; ORL 0x97,#04 ; RET
+                             FW_S6_CONT  EQU 0x02F5          ; MOVX A,@DPTR after the displaced CLR C / MOV DPTR,#0x0C19
+                             FW_ENG_CONT EQU 0x0445          ; MOVX @DPTR,A after the displaced CLR A / MOV DPTR,#0x0BD5
+                             FW_SCAN     EQU 0xAE63          ; scan_process_if_ready (displaced LCALL)
+                             FW_SYSFN    EQU 0x34F8          ; fn_system_function (sub-code in XRAM 0x0AFC)
+                             FW_LEDRSV   EQU 0x85F3          ; R7 = row, R5 = channel -> R7 = 1 if an indicator owns that LED
+                             X_SUB       EQU 0x0AFC          ; key-entry sub-code byte read by 0x34F8
+                             EP0_IN1     EQU 0x1109          ; EP0 IN FIFO byte 1 (byte 0 = report ID 6, already written at 0x2736)
+                             EP0_OUT0    EQU 0x1100          ; EP0 OUT FIFO byte 0 (report ID)
+                             EP0_OUT1    EQU 0x1101          ; EP0 OUT FIFO byte 1
+                             X_XADDR     EQU 0x0C1A          ; EP0 IN stream source address hi:lo
+                             X_XLEN      EQU 0x0C0F          ; EP0 IN stream remaining length hi:lo
+                             X_XSTATE    EQU 0x0C1E          ; EP0 state (1 = more IN data, 9 = SET_REPORT data stage)
+                             X_SRCPTR    EQU 0x0BEF          ; 0x99A8's source pointer copy (overlay local)
+                             X_RXCNT     EQU 0x0C12          ; SET_REPORT bytes received so far hi:lo (zeroed by the SETUP handler 0x8E7E)
+                             X_WLEN      EQU 0x0C18          ; SET_REPORT wLength hi:lo
+                             X_ENGMODE   EQU 0x05A8          ; mode the engine last initialised (0xFF = force a full re-init)
+                             X_TICK      EQU 0x05A9          ; 8-bit counter, +1 per tick ISR, never written elsewhere
+                             X_BRIGHT    EQU 0x0B00          ; live brightness 0-4 (recomputed from the saved effect every main-loop pass)
+                             X_FRAME     EQU 0x01AE          ; LED frame buffer [channel*21 + row*3 + R/G/B]
+                             SFR_OUTCNT  EQU 0x9E            ; EP0 OUT byte count (cleared to hand the buffer back, as 0xACE2 does)
+                             SFR_EP0CON  EQU 0x97            ; EP0 control (bit 2 = ready, as 0xACE2 / 0x043A do)
+                             
+                             ; ===================================================================================================
+                             ; Section A: 0xB000-0xB1FF
+                             ; ===================================================================================================
+                                         ORG 0xB000
+B000  46 57 2B 02            fp_tag:     DB "FW+", TAG_VER   ; marker, readable with cmd 0x84 at 0xB000 (never executed)
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; H1: GET feature 6, entered by LJMP from 0x2739 (replaces 78 09 E6 = MOV R0,#9 ; MOV A,@R0)   [v1]
+                             ; ---------------------------------------------------------------------------------------------------
+B004  78 09                  fp_get:     MOV R0,#0x09        ; displaced
+B006  E6                                 MOV A,@R0           ; displaced: A = pending command from SET feature 5
+B007  B4 8A 3D                           CJNE A,#0x8A,get_other
+B00A  12 B0 51                           LCALL fp_snap
+B00D  90 11 09                           MOV DPTR,#EP0_IN1   ; header bytes 1-7: 8A hi lo 8A 00 00 00 (same layout as 0x83-0x89)
+B010  74 8A                              MOV A,#0x8A
+B012  F0                                 MOVX @DPTR,A
+B013  A3                                 INC DPTR
+B014  E5 0A                              MOV A,0x0A          ; IRAM 0x0A = hi byte from SET feature 5
+B016  F0                                 MOVX @DPTR,A
+B017  A3                                 INC DPTR
+B018  E5 0B                              MOV A,0x0B          ; IRAM 0x0B = lo byte
+B01A  F0                                 MOVX @DPTR,A
+B01B  A3                                 INC DPTR
+B01C  74 8A                              MOV A,#0x8A
+B01E  F0                                 MOVX @DPTR,A
+B01F  A3                                 INC DPTR
+B020  E4                                 CLR A
+B021  F0                                 MOVX @DPTR,A
+B022  A3                                 INC DPTR
+B023  F0                                 MOVX @DPTR,A
+B024  A3                                 INC DPTR
+B025  F0                                 MOVX @DPTR,A
+B026  90 0C 1A                           MOV DPTR,#X_XADDR   ; stream source = SB
+B029  74 0E                              MOV A,#SB_HI
+B02B  F0                                 MOVX @DPTR,A
+B02C  A3                                 INC DPTR
+B02D  74 00                              MOV A,#SB_LO
+B02F  F0                                 MOVX @DPTR,A
+B030  90 0C 0F                           MOV DPTR,#X_XLEN    ; 0x0400 more bytes, exactly like cmds 0x84-0x89 (8 + 1024 = 1032)
+B033  74 04                              MOV A,#0x04
+B035  F0                                 MOVX @DPTR,A
+B036  A3                                 INC DPTR
+B037  E4                                 CLR A
+B038  F0                                 MOVX @DPTR,A
+B039  04                                 INC A               ; A = 1
+B03A  90 0C 1E                           MOV DPTR,#X_XSTATE
+B03D  F0                                 MOVX @DPTR,A
+B03E  90 0E 24                           MOV DPTR,#FP_STRM
+B041  F0                                 MOVX @DPTR,A
+B042  D2 58                              SETB B2B_0          ; route the following IN packets through fp_rd
+B044  02 2A 0C                           LJMP FW_EP0_ARM
+B047  FF                     get_other:  MOV R7,A            ; any other command: stream from flash as before
+B048  E4                                 CLR A
+B049  90 0E 24                           MOV DPTR,#FP_STRM
+B04C  F0                                 MOVX @DPTR,A
+B04D  EF                                 MOV A,R7
+B04E  02 27 3C                           LJMP FW_GET_CONT
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; status snapshot (USB ISR context)   [v1 layout. Two code changes, same result: the flag byte is shifted
+                             ; together with RRC instead of set bit by bit, and +0x1E/+0x1F are no longer zeroed because they are now
+                             ; the live direct-mode fields DM_ACT and DM_NFR]
+                             ; ---------------------------------------------------------------------------------------------------
+B051  90 0E 00               fp_snap:    MOV DPTR,#SB
+B054  74 46                              MOV A,#0x46         ; 'F'
+B056  F0                                 MOVX @DPTR,A
+B057  A3                                 INC DPTR
+B058  74 2B                              MOV A,#0x2B         ; '+'
+B05A  F0                                 MOVX @DPTR,A
+B05B  A3                                 INC DPTR
+B05C  74 01                              MOV A,#SB_VER
+B05E  F0                                 MOVX @DPTR,A
+B05F  A3                                 INC DPTR
+B060  74 20                              MOV A,#SB_LEN
+B062  F0                                 MOVX @DPTR,A
+B063  7E 00                              MOV R6,#0x00
+B065  EE                     snap_loop:  MOV A,R6
+B066  2E                                 ADD A,R6            ; 2*i
+B067  FD                                 MOV R5,A
+B068  90 B1 CB                           MOV DPTR,#snap_tab
+B06B  93                                 MOVC A,@A+DPTR      ; source hi
+B06C  FC                                 MOV R4,A
+B06D  ED                                 MOV A,R5
+B06E  04                                 INC A
+B06F  93                                 MOVC A,@A+DPTR      ; source lo
+B070  F5 82                              MOV DPL,A
+B072  8C 83                              MOV DPH,R4
+B074  E0                                 MOVX A,@DPTR
+B075  FF                                 MOV R7,A
+B076  EE                                 MOV A,R6
+B077  24 04                              ADD A,#0x04         ; SB_LO + 4 + i
+B079  F5 82                              MOV DPL,A
+B07B  75 83 0E                           MOV DPH,#SB_HI
+B07E  EF                                 MOV A,R7
+B07F  F0                                 MOVX @DPTR,A
+B080  0E                                 INC R6
+B081  BE 13 E1                           CJNE R6,#NSNAP,snap_loop
+B084  A3                                 INC DPTR            ; SB + 0x17
+B085  E5 F8                              MOV A,0xF8          ; port F8 pins
+B087  F0                                 MOVX @DPTR,A
+B088  A3                                 INC DPTR            ; SB + 0x18: flag byte, bit 0 first (each RRC moves the earlier bits down)
+B089  A2 FD                              MOV C,F8_5          ; b0
+B08B  13                                 RRC A
+B08C  A2 FF                              MOV C,F8_7          ; b1
+B08E  13                                 RRC A
+B08F  A2 00                              MOV C,B20_0         ; b2
+B091  13                                 RRC A
+B092  A2 3D                              MOV C,B27_5         ; b3
+B094  13                                 RRC A
+B095  A2 2E                              MOV C,B25_6         ; b4
+B097  13                                 RRC A
+B098  A2 2D                              MOV C,B25_5         ; b5
+B09A  13                                 RRC A
+B09B  A2 4D                              MOV C,B29_5         ; b6
+B09D  13                                 RRC A
+B09E  A2 45                              MOV C,B28_5         ; b7
+B0A0  13                                 RRC A
+B0A1  F0                                 MOVX @DPTR,A
+B0A2  A3                                 INC DPTR            ; SB + 0x19..0x1D: raw bit bytes 0x20, 0x25, 0x27, 0x28, 0x29
+B0A3  E5 20                              MOV A,0x20
+B0A5  F0                                 MOVX @DPTR,A
+B0A6  A3                                 INC DPTR
+B0A7  E5 25                              MOV A,0x25
+B0A9  F0                                 MOVX @DPTR,A
+B0AA  A3                                 INC DPTR
+B0AB  E5 27                              MOV A,0x27
+B0AD  F0                                 MOVX @DPTR,A
+B0AE  A3                                 INC DPTR
+B0AF  E5 28                              MOV A,0x28
+B0B1  F0                                 MOVX @DPTR,A
+B0B2  A3                                 INC DPTR
+B0B3  E5 29                              MOV A,0x29
+B0B5  F0                                 MOVX @DPTR,A
+B0B6  22                                 RET                 ; SB + 0x1E/0x1F = DM_ACT / DM_NFR, kept live by v2
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; H3: SET feature 5, entered by LJMP from 0x02BD (replaces ED 64 05 = MOV A,R5 ; XRL A,#5)
+                             ;     R5 = OUT byte 0 (report ID); bytes 0x75/0xA5/0x5A were already handled before 0x02BD
+                             ;     [v1, plus cmd 0x8D: op 00 = leave direct mode; any other op is ACKed and ignored]
+                             ; ---------------------------------------------------------------------------------------------------
+B0B7  ED                     fp_set5:    MOV A,R5            ; displaced
+B0B8  64 05                              XRL A,#0x05         ; displaced
+B0BA  70 3A                              JNZ s5_back         ; not report 5: original path (A != 0 -> LJMP 0x0433)
+B0BC  90 11 01                           MOV DPTR,#EP0_OUT1
+B0BF  E0                                 MOVX A,@DPTR        ; command byte
+B0C0  B4 8B 23                           CJNE A,#0x8B,s5_dm
+B0C3  A3                                 INC DPTR
+B0C4  E0                                 MOVX A,@DPTR        ; sub-code
+B0C5  FF                                 MOV R7,A
+B0C6  90 B1 C1                           MOV DPTR,#fp_wl
+B0C9  E4                     s5_wl:      CLR A
+B0CA  93                                 MOVC A,@A+DPTR
+B0CB  60 10                              JZ s5_rej
+B0CD  6F                                 XRL A,R7
+B0CE  60 03                              JZ s5_ok
+B0D0  A3                                 INC DPTR
+B0D1  80 F6                              SJMP s5_wl
+B0D3  90 0E 20               s5_ok:      MOV DPTR,#FP_Q      ; queue it (a newer request replaces an unexecuted one)
+B0D6  EF                                 MOV A,R7
+B0D7  F0                                 MOVX @DPTR,A
+B0D8  90 0E 27                           MOV DPTR,#FP_ACC
+B0DB  80 03                              SJMP s5_inc
+B0DD  90 0E 23               s5_rej:     MOV DPTR,#FP_REJ
+B0E0  E0                     s5_inc:     MOVX A,@DPTR
+B0E1  04                                 INC A
+B0E2  F0                                 MOVX @DPTR,A
+B0E3  02 04 33               s5_ack:     LJMP FW_SET_DONE    ; ACK like 0xA5/0x5A; IRAM 0x08-0x0F (pending GET cmd) untouched
+B0E6  B4 8D 0C               s5_dm:      CJNE A,#CMD_DM,s5_back0
+B0E9  A3                                 INC DPTR
+B0EA  E0                                 MOVX A,@DPTR        ; op
+B0EB  70 F6                              JNZ s5_ack          ; only op 00 is defined; others: ACK, no effect
+B0ED  90 0E 2A                           MOV DPTR,#DM_TMO    ; leave: timeout 0 ends direct mode at the next main-loop pass,
+B0F0  F0                                 MOVX @DPTR,A        ; and a frame not painted yet is dropped (A = 0)
+B0F1  A3                                 INC DPTR            ; FR_RDY
+B0F2  F0                                 MOVX @DPTR,A
+B0F3  80 EE                              SJMP s5_ack
+B0F5  E4                     s5_back0:   CLR A               ; report 5, other cmd: A = 0 so 0x02C0 takes JZ 0x02C5 (store cmd)
+B0F6  02 02 C0               s5_back:    LJMP FW_SET5_JZ
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; H4: main loop, LCALL from 0x76E3 (replaces 12 AE 63 = LCALL 0xAE63)   [v1, then the v2 direct-mode step]
+                             ; ---------------------------------------------------------------------------------------------------
+B0F9  12 AE 63               fp_main:    LCALL FW_SCAN       ; displaced: matrix events / Fn keys
+B0FC  90 0E 20                           MOV DPTR,#FP_Q
+B0FF  A2 AF                              MOV C,EA            ; atomic fetch-and-clear against the USB ISR
+B101  C2 AF                              CLR EA
+B103  E0                                 MOVX A,@DPTR
+B104  FF                                 MOV R7,A
+B105  E4                                 CLR A
+B106  F0                                 MOVX @DPTR,A
+B107  92 AF                              MOV EA,C
+B109  EF                                 MOV A,R7
+B10A  60 45                              JZ m_done
+B10C  90 B1 C1                           MOV DPTR,#fp_wl     ; defence in depth: only whitelisted sub-codes ever reach 0x34F8
+B10F  E4                     m_wl:       CLR A
+B110  93                                 MOVC A,@A+DPTR
+B111  60 3E                              JZ m_done
+B113  6F                                 XRL A,R7
+B114  60 03                              JZ m_go
+B116  A3                                 INC DPTR
+B117  80 F6                              SJMP m_wl
+B119  A2 22                  m_go:       MOV C,B24_2         ; save bit 24.2 and XRAM 0x0AFC
+B11B  E4                                 CLR A
+B11C  33                                 RLC A
+B11D  90 0E 25                           MOV DPTR,#FP_S242
+B120  F0                                 MOVX @DPTR,A
+B121  90 0A FC                           MOV DPTR,#X_SUB
+B124  E0                                 MOVX A,@DPTR
+B125  90 0E 26                           MOV DPTR,#FP_SAFC
+B128  F0                                 MOVX @DPTR,A
+B129  90 0A FC                           MOV DPTR,#X_SUB     ; present the request as a key press of a type-0x0E key
+B12C  EF                                 MOV A,R7
+B12D  F0                                 MOVX @DPTR,A
+B12E  90 0E 21                           MOV DPTR,#FP_LAST
+B131  F0                                 MOVX @DPTR,A
+B132  C2 22                              CLR B24_2
+B134  12 34 F8                           LCALL FW_SYSFN
+B137  90 0E 26                           MOV DPTR,#FP_SAFC   ; restore
+B13A  E0                                 MOVX A,@DPTR
+B13B  90 0A FC                           MOV DPTR,#X_SUB
+B13E  F0                                 MOVX @DPTR,A
+B13F  90 0E 25                           MOV DPTR,#FP_S242
+B142  E0                                 MOVX A,@DPTR
+B143  13                                 RRC A
+B144  92 22                              MOV B24_2,C
+B146  20 4B 02                           JB B29_3,m_cnt      ; as 0x6EEA-0x6EED after every key event
+B149  D2 31                              SETB B26_1
+B14B  90 0E 22               m_cnt:      MOV DPTR,#FP_EXEC
+B14E  E0                                 MOVX A,@DPTR
+B14F  04                                 INC A
+B150  F0                                 MOVX @DPTR,A
+B151  02 AF 98               m_done:     LJMP dm_main        ; v2: direct-mode step (section B); it returns to 0x76E6
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; H6: LED engine entry, LJMP from 0x0441 (replaces E4 90 0B = CLR A ; MOV DPTR,#0x0BD5 [first 3 of 4])
+                             ;     Called from the main loop (0x76E6) and after every key event (0x6EEF).
+                             ;     In direct mode the engine is skipped, so no effect step, init or key reaction paints the frame
+                             ;     buffer. The engine still runs when it would show nothing anyway (backlight off 20.0, latched off
+                             ;     27.3): those paths blank the LEDs except the indicators, as in stock. (Its third special path, bit
+                             ;     27.2, is never set by the stock code - only cleared at 0x50EC - so it is not checked.)
+                             ; ---------------------------------------------------------------------------------------------------
+B154  90 0E 1E               fp_eng:     MOV DPTR,#DM_ACT
+B157  E0                                 MOVX A,@DPTR
+B158  60 07                              JZ e_run
+B15A  20 00 04                           JB B20_0,e_run
+B15D  20 3B 01                           JB B27_3,e_run
+B160  22                                 RET                 ; held: the frame buffer belongs to the host
+B161  E4                     e_run:      CLR A               ; displaced
+B162  90 0B D5                           MOV DPTR,#0x0BD5    ; displaced
+B165  02 04 45                           LJMP FW_ENG_CONT
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; paint FBUF into the frame buffer 0x01AE. R6 = frame flags.
+                             ; Same layout on both sides: [channel 0-16][row 0-6][R,G,B]. Row 6 is never written (no LEDs; the stock
+                             ; effects never write it either). LEDs that an indicator owns (0x85F3, the check every effect uses) are
+                             ; skipped, so Caps/Fn-lock/Win-lock/wireless/charge indicators keep showing.
+                             ;   Brightness: v' = (v * s + 255) >> 8, s = 255 for a raw frame or level 4 (exact identity), else
+                             ; s = 17/68/119/178 for levels 0-3 (k = 2/8/14/21 of 30, as the effects use); 0 stays 0.
+                             ; ---------------------------------------------------------------------------------------------------
+B168  7A FF                  dm_apply:   MOV R2,#0xFF        ; s = 255: (v * 255 + 255) >> 8 = v exactly
+B16A  EE                                 MOV A,R6
+B16B  20 E0 0E                           JB ACC0,ap_go       ; raw frame
+B16E  90 0B 00                           MOV DPTR,#X_BRIGHT
+B171  E0                                 MOVX A,@DPTR
+B172  B4 04 00                           CJNE A,#0x04,ap_cmp
+B175  50 05                  ap_cmp:     JNC ap_go           ; level 4 (or a corrupt > 4): s = 255
+B177  90 B1 F1                           MOV DPTR,#ap_tab
+B17A  93                                 MOVC A,@A+DPTR
+B17B  FA                                 MOV R2,A
+B17C  79 01                  ap_go:      MOV R1,#HIGH(X_FRAME)
+B17E  78 AE                              MOV R0,#LOW(X_FRAME)
+B180  7D 00                              MOV R5,#0x00        ; channel
+B182  7C 00                  ap_ch:      MOV R4,#0x00        ; row
+B184  BC 06 03               ap_led:     CJNE R4,#0x06,ap_rsv
+B187  D3                                 SETB C              ; row 6: never written
+B188  80 08                              SJMP ap_f0
+B18A  EC                     ap_rsv:     MOV A,R4
+B18B  FF                                 MOV R7,A
+B18C  12 85 F3                           LCALL FW_LEDRSV     ; uses A, R6, R7, DPTR; keeps R0-R5
+B18F  EF                                 MOV A,R7
+B190  24 FF                              ADD A,#0xFF         ; C = indicator owns this LED
+B192  92 D5                  ap_f0:      MOV F0,C
+B194  7E 03                              MOV R6,#0x03
+B196  E8                     ap_byte:    MOV A,R0            ; source = destination + (FBUF - X_FRAME): same offset in both buffers
+B197  24 92                              ADD A,#LOW(FBUF-X_FRAME)
+B199  F5 82                              MOV DPL,A
+B19B  E9                                 MOV A,R1
+B19C  34 0C                              ADDC A,#HIGH(FBUF-X_FRAME)
+B19E  F5 83                              MOV DPH,A
+B1A0  E0                                 MOVX A,@DPTR
+B1A1  8A F0                              MOV B,R2
+B1A3  A4                                 MUL AB
+B1A4  24 FF                              ADD A,#0xFF
+B1A6  E4                                 CLR A
+B1A7  35 F0                              ADDC A,B            ; (v * s + 255) >> 8
+B1A9  88 82                              MOV DPL,R0
+B1AB  89 83                              MOV DPH,R1
+B1AD  20 D5 01                           JB F0,ap_nw
+B1B0  F0                                 MOVX @DPTR,A
+B1B1  A3                     ap_nw:      INC DPTR
+B1B2  A8 82                              MOV R0,DPL
+B1B4  A9 83                              MOV R1,DPH
+B1B6  DE DE                              DJNZ R6,ap_byte
+B1B8  0C                                 INC R4
+B1B9  BC 07 C8                           CJNE R4,#0x07,ap_led
+B1BC  0D                                 INC R5
+B1BD  BD 11 C2                           CJNE R5,#0x11,ap_ch
+B1C0  22                                 RET
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; data   [v1, plus the brightness table]
+                             ; ---------------------------------------------------------------------------------------------------
+B1C1  01 09 0C 0D 0E 0F 10 12 13 00 fp_wl:      DB 0x01, 0x09, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x12, 0x13, 0x00
+B1CB  03 72                  snap_tab:   DB 0x03, 0x72       ; +0x04 battery level 0-15
+B1CD  06 CA                              DB 0x06, 0xCA       ; +0x05 RF link: bits 0-1 state, bits 2-3 RF chip channel
+B1CF  03 9E                              DB 0x03, 0x9E       ; +0x06 saved channel (0 = 2.4 GHz, 1-3 = BT 1-3)
+B1D1  03 9F                              DB 0x03, 0x9F       ; +0x07 wireless_mode
+B1D3  0C 16                              DB 0x0C, 0x16       ; +0x08 host LED state
+B1D5  03 A0                              DB 0x03, 0xA0       ; +0x09 Win lock (saved)
+B1D7  03 A1                              DB 0x03, 0xA1       ; +0x0A key lock (saved)
+B1D9  0B 19                              DB 0x0B, 0x19       ; +0x0B profile
+B1DB  03 9C                              DB 0x03, 0x9C       ; +0x0C effect 1-20 (saved)
+B1DD  01 91                              DB 0x01, 0x91       ; +0x0D live LED mode
+B1DF  01 92                              DB 0x01, 0x92       ; +0x0E colour index
+B1E1  0B 00                              DB 0x0B, 0x00       ; +0x0F brightness 0-4
+B1E3  0B 18                              DB 0x0B, 0x18       ; +0x10 speed 0-4
+B1E5  05 BD                              DB 0x05, 0xBD       ; +0x11 RF status S1 bit 7 (chip awake / link ok)
+B1E7  0E 20                              DB 0x0E, 0x20       ; +0x12 Firmware+: pending sub-code
+B1E9  0E 21                              DB 0x0E, 0x21       ; +0x13 Firmware+: last executed sub-code
+B1EB  0E 22                              DB 0x0E, 0x22       ; +0x14 Firmware+: executed counter
+B1ED  0E 27                              DB 0x0E, 0x27       ; +0x15 Firmware+: accepted counter
+B1EF  0E 23                              DB 0x0E, 0x23       ; +0x16 Firmware+: rejected counter
+B1F1  11 44 77 B2            ap_tab:     DB 17, 68, 119, 178 ; brightness 0-3 -> s = 256*k/30 for k = 2, 8, 14, 21 (4: s = 255)
+B1F5                         end_a:
+                             
+                             ; ===================================================================================================
+                             ; Section B: 0xAEC0-0xAFFF
+                             ; ===================================================================================================
+                                         ORG 0xAEC0
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; H2: EP0 IN copy, entered by LJMP from 0x99BA (replaces 30 58 36 = JNB bit_2B.0,0x99F3)   [v1]
+                             ;     R6:R7 = source address, R5 = byte count (<= 8); FIFO = XRAM 0x1108
+                             ; ---------------------------------------------------------------------------------------------------
+AEC0  20 58 03               fp_rd:      JB B2B_0,rd_chk     ; displaced JNB bit_2B.0,0x99F3
+AEC3  02 99 F3                           LJMP FW_RD_NB0
+AEC6  90 0E 24               rd_chk:     MOV DPTR,#FP_STRM
+AEC9  E0                                 MOVX A,@DPTR
+AECA  70 03                              JNZ rd_sb
+AECC  02 99 BD                           LJMP FW_RD_B0       ; original flash (MOVC) copy
+AECF  7C 00                  rd_sb:      MOV R4,#0x00
+AED1  EC                     rd_loop:    MOV A,R4
+AED2  C3                                 CLR C
+AED3  9D                                 SUBB A,R5
+AED4  50 21                              JNC rd_done
+AED6  E4                                 CLR A
+AED7  BE 0E 0A                           CJNE R6,#SB_HI,rd_put   ; outside SB -> 0
+AEDA  BF 20 00                           CJNE R7,#SB_LEN,rd_cmp  ; C = (R7 < SB_LEN)
+AEDD  50 05                  rd_cmp:     JNC rd_put
+AEDF  8F 82                              MOV DPL,R7
+AEE1  8E 83                              MOV DPH,R6
+AEE3  E0                                 MOVX A,@DPTR
+AEE4  FA                     rd_put:     MOV R2,A
+AEE5  74 08                              MOV A,#0x08
+AEE7  2C                                 ADD A,R4
+AEE8  F5 82                              MOV DPL,A
+AEEA  75 83 11                           MOV DPH,#0x11
+AEED  EA                                 MOV A,R2
+AEEE  F0                                 MOVX @DPTR,A
+AEEF  0F                                 INC R7
+AEF0  BF 00 01                           CJNE R7,#0x00,rd_ni
+AEF3  0E                                 INC R6
+AEF4  0C                     rd_ni:      INC R4
+AEF5  80 DA                              SJMP rd_loop
+AEF7  90 0B EF               rd_done:    MOV DPTR,#X_SRCPTR  ; leave 0x0BEF:0x0BF0 as the original loop does
+AEFA  EE                                 MOV A,R6
+AEFB  F0                                 MOVX @DPTR,A
+AEFC  A3                                 INC DPTR
+AEFD  EF                                 MOV A,R7
+AEFE  F0                                 MOVX @DPTR,A
+AEFF  22                                 RET
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; H5: SET_REPORT data stage for reports other than 5, LJMP from 0x02F1
+                             ;     (replaces C3 90 0C = CLR C ; MOV DPTR,#0x0C19 [first 3 of 4 bytes]).
+                             ;     USB ISR, once per 8-byte EP0 OUT packet (0x927A: 0x93.4 -> clear it, LCALL 0x0200, then
+                             ;     ANL 0x92,#BF / ORL 0x97,#01). The stock code receives a whole report 6 inside one interrupt, polling
+                             ;     for every packet (0xACE2) while the tick ISR (LED refresh, key scan; same priority) waits. A
+                             ;     well-formed frame transfer is instead taken one packet per interrupt, so the tick ISR is never held
+                             ;     up for more than one packet. A transfer is a frame only if wLength = 1032 and its first packet is
+                             ;     xx 8D flags tmo 46 2B (flags bits 1-7 zero; xx is the report ID, 06). Every other transfer, 0x8D or not, continues at 0x02F5
+                             ;     exactly as on stock firmware.
+                             ; ---------------------------------------------------------------------------------------------------
+AF00  90 0C 12               fp_s6:      MOV DPTR,#X_RXCNT   ; bytes received so far; 0 = this is the first packet
+AF03  E0                                 MOVX A,@DPTR
+AF04  FE                                 MOV R6,A
+AF05  A3                                 INC DPTR
+AF06  E0                                 MOVX A,@DPTR
+AF07  4E                                 ORL A,R6
+AF08  70 4B                              JNZ s6_data
+AF0A  90 0E 2E                           MOV DPTR,#RX_LEFT   ; first packet: forget any unfinished frame transfer (A = 0)
+AF0D  F0                                 MOVX @DPTR,A
+AF0E  90 0C 18                           MOV DPTR,#X_WLEN    ; wLength must be 0x0408
+AF11  E0                                 MOVX A,@DPTR
+AF12  B4 04 39                           CJNE A,#0x04,s6_stock
+AF15  A3                                 INC DPTR
+AF16  E0                                 MOVX A,@DPTR
+AF17  B4 08 34                           CJNE A,#0x08,s6_stock
+AF1A  90 11 01                           MOV DPTR,#EP0_OUT1  ; byte 0 is the report ID (6 for a feature-6 SET_REPORT); not checked
+AF1D  E0                                 MOVX A,@DPTR
+AF1E  B4 8D 2D                           CJNE A,#CMD_DM,s6_stock ; command
+AF21  A3                                 INC DPTR
+AF22  E0                                 MOVX A,@DPTR        ; flags: only bit 0 (raw) is defined
+AF23  FA                                 MOV R2,A
+AF24  54 FE                              ANL A,#0xFE
+AF26  70 26                              JNZ s6_stock
+AF28  A3                                 INC DPTR
+AF29  E0                                 MOVX A,@DPTR        ; timeout
+AF2A  F9                                 MOV R1,A
+AF2B  A3                                 INC DPTR
+AF2C  E0                                 MOVX A,@DPTR
+AF2D  B4 46 1E                           CJNE A,#0x46,s6_stock   ; 'F'
+AF30  A3                                 INC DPTR
+AF31  E0                                 MOVX A,@DPTR
+AF32  B4 2B 19                           CJNE A,#0x2B,s6_stock   ; '+'
+AF35  90 0E 2C                           MOV DPTR,#FR_FLG    ; a frame
+AF38  EA                                 MOV A,R2
+AF39  F0                                 MOVX @DPTR,A
+AF3A  A3                                 INC DPTR            ; FR_TMO
+AF3B  E9                                 MOV A,R1
+AF3C  F0                                 MOVX @DPTR,A
+AF3D  A3                                 INC DPTR            ; RX_LEFT = 128 data packets
+AF3E  74 80                              MOV A,#0x80
+AF40  F0                                 MOVX @DPTR,A
+AF41  90 0C 13                           MOV DPTR,#X_RXCNT+1 ; received = 8 (hi stays 0): later packets are continuations;
+AF44  74 08                              MOV A,#0x08         ; IRAM 0x08-0x0F and XRAM 0x06DD are never touched
+AF46  F0                                 MOVX @DPTR,A
+AF47  53 9E F0               s6_arm:     ANL SFR_OUTCNT,#0xF0 ; hand the OUT buffer back (first half of 0xACE2); 0x930A does the rest
+AF4A  43 97 04                           ORL SFR_EP0CON,#0x04
+AF4D  22                                 RET
+AF4E  C3                     s6_stock:   CLR C               ; displaced
+AF4F  90 0C 19                           MOV DPTR,#0x0C19    ; displaced
+AF52  02 02 F5                           LJMP FW_S6_CONT
+AF55  90 0E 2E               s6_data:    MOV DPTR,#RX_LEFT
+AF58  E0                                 MOVX A,@DPTR
+AF59  60 F3                              JZ s6_stock         ; not a frame transfer: stock path, unchanged
+AF5B  14                                 DEC A
+AF5C  F0                                 MOVX @DPTR,A
+AF5D  FF                                 MOV R7,A            ; packets still to come after this one (127 .. 0)
+AF5E  64 7F                              XRL A,#0x7F         ; packet index 0 .. 127
+AF60  B4 2D 00                           CJNE A,#FPKT,s6_c
+AF63  50 1E                  s6_c:       JNC s6_last         ; index >= 45: padding, not stored
+AF65  75 F0 08                           MOV B,#0x08
+AF68  A4                                 MUL AB
+AF69  24 40                              ADD A,#LOW(FBUF)
+AF6B  FD                                 MOV R5,A            ; R4:R5 = FBUF + 8 * index (low byte a multiple of 8: no carry below)
+AF6C  E5 F0                              MOV A,B
+AF6E  34 0E                              ADDC A,#HIGH(FBUF)
+AF70  FC                                 MOV R4,A
+AF71  7B 00                              MOV R3,#0x00
+AF73  8B 82                  s6_cp:      MOV DPL,R3          ; FIFO 0x1100 + i
+AF75  75 83 11                           MOV DPH,#0x11
+AF78  E0                                 MOVX A,@DPTR
+AF79  8D 82                              MOV DPL,R5
+AF7B  8C 83                              MOV DPH,R4
+AF7D  F0                                 MOVX @DPTR,A
+AF7E  0D                                 INC R5
+AF7F  0B                                 INC R3
+AF80  BB 08 F0                           CJNE R3,#0x08,s6_cp
+AF83  EF                     s6_last:    MOV A,R7
+AF84  70 C1                              JNZ s6_arm
+AF86  90 0C 1E                           MOV DPTR,#X_XSTATE  ; complete: EP0 idle (A = 0), as 0x03BF; none of the stock flash-write
+AF89  F0                                 MOVX @DPTR,A        ; preparation (LED refresh pause, port changes, 0x9694) runs
+AF8A  90 0E 2B                           MOV DPTR,#FR_RDY
+AF8D  04                                 INC A
+AF8E  F0                                 MOVX @DPTR,A        ; the main loop paints it
+AF8F  90 0E 1F                           MOV DPTR,#DM_NFR
+AF92  E0                                 MOVX A,@DPTR
+AF93  04                                 INC A
+AF94  F0                                 MOVX @DPTR,A
+AF95  02 04 3A                           LJMP FW_EP0_STS     ; status stage, as every SET_REPORT ends
+                             
+                             ; ---------------------------------------------------------------------------------------------------
+                             ; direct-mode step, main loop (from fp_main), once per pass before the engine call at 0x76E6.
+                             ; While direct mode is off and nothing is pending it writes no memory (FR_RDY is read, not written).
+                             ; ---------------------------------------------------------------------------------------------------
+AF98  90 0E 2B               dm_main:    MOV DPTR,#FR_RDY    ; a complete frame?
+AF9B  A2 AF                              MOV C,EA            ; atomic against the USB ISR (new frame header, leave request)
+AF9D  C2 AF                              CLR EA
+AF9F  E0                                 MOVX A,@DPTR
+AFA0  60 2B                              JZ dm_nofr
+AFA2  E4                                 CLR A
+AFA3  F0                                 MOVX @DPTR,A        ; take it
+AFA4  A3                                 INC DPTR
+AFA5  E0                                 MOVX A,@DPTR        ; FR_FLG
+AFA6  FE                                 MOV R6,A
+AFA7  A3                                 INC DPTR
+AFA8  E0                                 MOVX A,@DPTR        ; FR_TMO, 0 = default
+AFA9  70 02                              JNZ dm_t1
+AFAB  74 20                              MOV A,#DEF_TMO
+AFAD  FD                     dm_t1:      MOV R5,A
+AFAE  90 05 A9                           MOV DPTR,#X_TICK    ; restart the idle count
+AFB1  E0                                 MOVX A,@DPTR
+AFB2  54 80                              ANL A,#0x80
+AFB4  90 0E 28                           MOV DPTR,#DM_LAST
+AFB7  F0                                 MOVX @DPTR,A
+AFB8  A3                                 INC DPTR            ; DM_IDLE = 0
+AFB9  E4                                 CLR A
+AFBA  F0                                 MOVX @DPTR,A
+AFBB  A3                                 INC DPTR            ; DM_TMO
+AFBC  ED                                 MOV A,R5
+AFBD  F0                                 MOVX @DPTR,A
+AFBE  92 AF                              MOV EA,C
+AFC0  90 0E 1E                           MOV DPTR,#DM_ACT    ; enter / stay in direct mode: DM_ACT = timeout in force (never 0)
+AFC3  F0                                 MOVX @DPTR,A
+AFC4  20 00 33                           JB B20_0,dm_ret     ; lights off: the frame keeps direct mode alive but is not shown
+AFC7  20 3B 30                           JB B27_3,dm_ret
+AFCA  02 B1 68                           LJMP dm_apply
+AFCD  92 AF                  dm_nofr:    MOV EA,C
+AFCF  90 0E 1E                           MOV DPTR,#DM_ACT    ; timeout
+AFD2  E0                                 MOVX A,@DPTR
+AFD3  60 25                              JZ dm_ret
+AFD5  90 05 A9                           MOV DPTR,#X_TICK
+AFD8  E0                                 MOVX A,@DPTR
+AFD9  54 80                              ANL A,#0x80
+AFDB  FF                                 MOV R7,A
+AFDC  90 0E 28                           MOV DPTR,#DM_LAST
+AFDF  E0                                 MOVX A,@DPTR
+AFE0  CF                                 XCH A,R7            ; A = bit 7 now, R7 = before
+AFE1  F0                                 MOVX @DPTR,A
+AFE2  6F                                 XRL A,R7
+AFE3  33                                 RLC A               ; C = a half-period boundary has passed
+AFE4  A3                                 INC DPTR            ; DM_IDLE += C
+AFE5  E0                                 MOVX A,@DPTR
+AFE6  34 00                              ADDC A,#0x00
+AFE8  F0                                 MOVX @DPTR,A
+AFE9  FF                                 MOV R7,A
+AFEA  A3                                 INC DPTR            ; DM_TMO
+AFEB  E0                                 MOVX A,@DPTR
+AFEC  D3                                 SETB C
+AFED  9F                                 SUBB A,R7           ; borrow <=> idle >= timeout (timeout 0 = leave request)
+AFEE  50 0A                              JNC dm_ret
+AFF0  E4                     dm_rel:     CLR A               ; leave direct mode: the next engine call re-initialises the user's effect
+AFF1  90 0E 1E                           MOV DPTR,#DM_ACT
+AFF4  F0                                 MOVX @DPTR,A
+AFF5  14                                 DEC A
+AFF6  90 05 A8                           MOV DPTR,#X_ENGMODE ; 0xFF: "mode changed" -> blank (indicators kept), hold bits cleared, init
+AFF9  F0                                 MOVX @DPTR,A
+AFFA  22                     dm_ret:     RET
+                             
+AFFB                         end_b:
+
+; symbols
+;   FW_SCAN      0xAE63
+;   fp_rd        0xAEC0
+;   rd_chk       0xAEC6
+;   rd_sb        0xAECF
+;   rd_loop      0xAED1
+;   rd_cmp       0xAEDD
+;   rd_put       0xAEE4
+;   rd_ni        0xAEF4
+;   rd_done      0xAEF7
+;   fp_s6        0xAF00
+;   s6_arm       0xAF47
+;   s6_stock     0xAF4E
+;   s6_data      0xAF55
+;   s6_c         0xAF63
+;   s6_cp        0xAF73
+;   s6_last      0xAF83
+;   dm_main      0xAF98
+;   dm_t1        0xAFAD
+;   dm_nofr      0xAFCD
+;   dm_rel       0xAFF0
+;   dm_ret       0xAFFA
+;   end_b        0xAFFB
+;   fp_tag       0xB000
+;   fp_get       0xB004
+;   get_other    0xB047
+;   fp_snap      0xB051
+;   snap_loop    0xB065
+;   fp_set5      0xB0B7
+;   s5_wl        0xB0C9
+;   s5_ok        0xB0D3
+;   s5_rej       0xB0DD
+;   s5_inc       0xB0E0
+;   s5_ack       0xB0E3
+;   s5_dm        0xB0E6
+;   s5_back0     0xB0F5
+;   s5_back      0xB0F6
+;   fp_main      0xB0F9
+;   m_wl         0xB10F
+;   m_go         0xB119
+;   m_cnt        0xB14B
+;   m_done       0xB151
+;   fp_eng       0xB154
+;   e_run        0xB161
+;   dm_apply     0xB168
+;   ap_cmp       0xB175
+;   ap_go        0xB17C
+;   ap_ch        0xB182
+;   ap_led       0xB184
+;   ap_rsv       0xB18A
+;   ap_f0        0xB192
+;   ap_byte      0xB196
+;   ap_nw        0xB1B1
+;   fp_wl        0xB1C1
+;   snap_tab     0xB1CB
+;   ap_tab       0xB1F1
+;   end_a        0xB1F5

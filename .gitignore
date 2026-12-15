@@ -1,0 +1,33 @@
+# Tailwind's file scanner honours .gitignore files in parent folders, and a "*" ignore file higher up
+# (virtualenv creates one in the home folder) would hide the whole project from it. Re-include everything
+# first; the rules below then apply as usual.
+!*
+!*/
+
+# dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+*.local
+*.log
+npm-debug.log*
+__pycache__/
+
+# Firmware images and anything derived from a maker's firmware are never committed: the code belongs to
+# the manufacturer, and backups are personal. Keep your backups in firmware-backup/.
+firmware-backup/
+*.bin
+*.hex
+firmware-plus/*-listing.txt
+firmware-plus/diff-report.txt
+firmware-plus/backup-md5-before.txt
+
+# local tools
+.claude/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+
+# notes about one particular keyboard, not for the repository
+docs/research/column0.md
