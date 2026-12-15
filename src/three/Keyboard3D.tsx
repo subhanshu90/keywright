@@ -5,6 +5,7 @@ import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import * as THREE from 'three';
 import type { Layout, PhysicalKey } from '../core/layouts';
+import { softRoundRect } from './softShape';
 import { LightEngine, gridOf, type LightState, type Rgb } from './effects';
 import { stage } from '../ui/frame';
 import { useTheme } from '../ui/theme';
@@ -543,11 +544,9 @@ function shadowTexture(blur: number) {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d')!;
-  g.filter = `blur(${blur}px)`;
-  g.fillStyle = '#000';
-  g.beginPath();
-  g.roundRect(inset, inset, W - inset * 2, H - inset * 2, 36);
-  g.fill();
+  const img = g.createImageData(W, H);
+  softRoundRect(W, H, inset, 36, blur).forEach((a, i) => { img.data[i * 4 + 3] = a; });
+  g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   return { t, fx: (W - inset * 2) / W, fy: (H - inset * 2) / H };
 }

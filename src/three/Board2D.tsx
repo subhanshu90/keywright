@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import clsx from 'clsx';
 import type { Layout, PhysicalKey } from '../core/layouts';
+import { canvasFilter } from './softShape';
 import { LightEngine, gridOf, type LightState, type Rgb } from './effects';
 import type { Finish, Legend } from './Keyboard3D';
 
@@ -48,6 +49,8 @@ export default function Board2D({ layout, light, legend, selected, changed, pres
     // (a shadow blur per key cost ~70 blurs per board per frame, and the effect gallery shows 20 boards)
     const glow = document.createElement('canvas');
     const gg2 = glow.getContext('2d')!;
+    const soft = document.createElement('canvas');
+    const sg = soft.getContext('2d')!;
     const out: Rgb = [0, 0, 0];
     const enc = (v: number) => Math.round(Math.pow(Math.min(1, v), 1 / 2.2) * 255);
     // thumbnails (no legends) run at about 30 fps and stop while scrolled out of view
@@ -96,8 +99,18 @@ export default function Board2D({ layout, light, legend, selected, changed, pres
       g.save();
       g.setTransform(1, 0, 0, 1, 0, 0);
       // same softness as the old per-key shadow (shadowBlur u·0.45 is a Gaussian of σ = u·0.225)
-      g.filter = `blur(${Math.max(1, u * 0.225 * dpr).toFixed(1)}px)`;
-      g.drawImage(glow, 0, 0, c.width, c.height);
+      if (canvasFilter) {
+        g.filter = `blur(${Math.max(1, u * 0.225 * dpr).toFixed(1)}px)`;
+        g.drawImage(glow, 0, 0, c.width, c.height);
+      } else {
+        // Safari: shrink to about half a key per pixel and stretch back; the scaling does the softening
+        const sw = Math.max(2, Math.ceil(w / (u * 0.56))), sh = Math.max(2, Math.ceil(h / (u * 0.56)));
+        if (soft.width !== sw || soft.height !== sh) { soft.width = sw; soft.height = sh; }
+        sg.clearRect(0, 0, sw, sh);
+        sg.imageSmoothingQuality = g.imageSmoothingQuality = 'high';
+        sg.drawImage(glow, 0, 0, sw, sh);
+        g.drawImage(soft, 0, 0, c.width, c.height);
+      }
       g.restore();
       layout.keys.forEach((k, i) => {
         const x = ox + k.x * u + u * 0.06, y = oy + k.y * u + u * 0.06, kw = k.w * u - u * 0.12, kh = u * 0.88;
