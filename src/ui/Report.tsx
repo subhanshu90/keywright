@@ -6,6 +6,7 @@ import { Copy, Download, X } from 'lucide-react';
 import { useStore } from '../state/store';
 import { buildReport, type DeviceReport } from '../core/identify';
 import { REPO_URL } from '../config';
+import { findBoard } from '../boards';
 import { Button, Eyebrow, IconButton, Row, Tag } from './kit';
 
 const mono = 'font-mono text-[12px]';
@@ -56,6 +57,20 @@ export function ReportView({ report }: { report: DeviceReport }) {
         </div>
       </div>
 
+      {report.replies && (
+        <div>
+          <Eyebrow className="mb-2">How it answers</Eyebrow>
+          <div className="flex flex-col gap-2">
+            {report.replies.map((r, i) => (
+              <div key={i} className="well rounded-[12px] px-3 py-2.5">
+                <div className="text-[12.5px] font-medium">Read {r.address}{r.waitMs ? ` after ${r.waitMs} ms` : ''}</div>
+                {r.replies.map((x, j) => <div key={j} className={`${mono} mt-1 break-words text-fg-3 [font-variant-ligatures:none]`}>{x}</div>)}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {report.notes.length > 0 && <ul className="list-disc pl-4 text-[12px] leading-relaxed text-fg-3">{report.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
     </div>
   );
@@ -78,11 +93,12 @@ export function ReportActions({ report }: { report: DeviceReport }) {
   );
 }
 
-/** Shown when the picked device doesn't speak the BYK916 protocol: everything the browser can tell us about it. */
+/** Shown when the picked device can't be read: everything the browser can tell us about it. */
 export function ForeignDialog() {
   const foreign = useStore((s) => s.foreign);
   const close = useStore((s) => s.closeForeign);
-  const report = useMemo(() => (foreign ? buildReport(foreign) : null), [foreign]);
+  const replies = useStore((s) => s.foreignReplies);
+  const report = useMemo(() => (foreign ? buildReport(foreign, { replies, profile: findBoard(foreign[0].vendorId, foreign[0].productId)?.id }) : null), [foreign, replies]);
   return (
     <Dialog.Root open={!!foreign} onOpenChange={(o) => !o && close()}>
       <AnimatePresence>
@@ -102,7 +118,9 @@ export function ForeignDialog() {
                     <Eyebrow>Device report</Eyebrow>
                     <Dialog.Title className="mt-2 text-[22px] font-semibold tracking-[-0.025em]">{report.device.name}</Dialog.Title>
                     <Dialog.Description className="mt-1 text-[12.5px] text-fg-3">
-                      This device doesn’t use the protocol Keywright speaks, so it can’t be configured here. This is everything the browser could read.
+                      {report.replies
+                        ? 'It answers in a way Keywright doesn’t know yet, probably because it runs a different firmware version. Nothing on it was changed. Send this report to get it supported.'
+                        : 'This device doesn’t use the protocol Keywright speaks, so it can’t be configured here. This is everything the browser could read.'}
                     </Dialog.Description>
                   </div>
                   <Dialog.Close asChild><IconButton label="Close"><X size={16} /></IconButton></Dialog.Close>

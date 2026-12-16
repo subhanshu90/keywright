@@ -24,7 +24,7 @@ const collections: HIDCollectionInfo[] = [
   { usagePage: 0xff00, usage: 1, type: 1, children: [], inputReports: [], outputReports: [], featureReports: [{ reportId: 6, items: [] }] },
 ];
 
-export function createSimulatedKeyboard(image: Uint8Array, opts: { vendorId?: number; productId?: number } = {}): SimulatedKeyboard {
+export function createSimulatedKeyboard(image: Uint8Array, opts: { vendorId?: number; productId?: number; reply?: 'stock' | 'echo' | 'unknown' } = {}): SimulatedKeyboard {
   const flash = new Uint8Array(0x10000);
   flash.set(image.subarray(0, 0x10000));
   const listeners = new Set<Listener>();
@@ -91,6 +91,9 @@ export function createSimulatedKeyboard(image: Uint8Array, opts: { vendorId?: nu
       if (cmd >= 0x83 && cmd <= 0x89) {
         const addr = (hi << 8) | lo;
         out.set(flash.subarray(addr, addr + 1024), 8);
+        // the form one Hydra 10 answers in, and one nobody has seen
+        if (opts.reply === 'echo') out.set([5, cmd, hi, lo, 0, 0, 6, 0]);
+        if (opts.reply === 'unknown') out.set([5, 0, 0, 0, 0, 0, 0, 0]);
       } else if (cmd === PLUS_STATUS) {
         if (!sim.plus) throw new Error('simulator: stock firmware does not answer 0x8A');
         const p = sim.plus;

@@ -5,7 +5,7 @@
 // The result is a plain JSON report a contributor can attach when adding a new board (see docs/BOARDS.md).
 import { BLOCK_SIZE, decodeProfile, describe, looksLikeKeymap } from './keymap';
 import { LIVE_HALF, hasSignature } from './settings';
-import type { HidLike } from './transport';
+import type { HidLike, ReplySample } from './transport';
 
 const hex = (n: number, w = 4) => '0x' + n.toString(16).toUpperCase().padStart(w, '0');
 
@@ -189,15 +189,18 @@ export interface DeviceReport {
   device: { name: string; vendorId: string; productId: string; vendor: string | null; matchedProfile: string | null; protocol: 'byk916' | 'unsupported' };
   interfaces: InterfaceInfo[];
   firmware: FirmwareFacts | null;
+  /** raw answers to a few reads, when they aren't in the usual form */
+  replies?: ReplySample[];
   notes: string[];
 }
 
-export function buildReport(devices: readonly HidLike[], opts: { profile?: string | null; firmware?: FirmwareFacts | null } = {}): DeviceReport {
+export function buildReport(devices: readonly HidLike[], opts: { profile?: string | null; firmware?: FirmwareFacts | null; replies?: ReplySample[] | null } = {}): DeviceReport {
   const d = devices[0];
   const proto = speaksByk916(devices);
   const notes: string[] = [];
   if (!proto) notes.push('This device does not expose the BYK916 vendor reports (feature reports 5 and 6), so its firmware could not be read.');
-  if (proto && !opts.firmware) notes.push('Run the firmware scan to include flash details.');
+  if (proto && opts.replies && !opts.firmware) notes.push('It has the BYK916 vendor reports but answers reads in an unknown form, so its firmware could not be read.');
+  else if (proto && !opts.firmware) notes.push('Run the firmware scan to include flash details.');
   return {
     generated: new Date().toISOString(),
     app: 'Keywright',
@@ -211,6 +214,7 @@ export function buildReport(devices: readonly HidLike[], opts: { profile?: strin
     },
     interfaces: describeHid(devices),
     firmware: opts.firmware ?? null,
+    ...(opts.replies ? { replies: opts.replies } : {}),
     notes,
   };
 }

@@ -1,6 +1,7 @@
 // Talks to BYK916 keyboards through the stock firmware's vendor feature reports.
 //   report 5 (6 bytes):    [cmd, hi, lo, 0, 0]
 //   report 6 (1032 bytes): read reply  [06, cmd, hi, lo, cmd, 0, 0, 0] + 1024 bytes of flash
+//                          (one firmware version starts it with the 8-byte command it was sent instead)
 //                          write body  [06, cmd, hi, lo, 0, 0, 0, 0]  + 1024 bytes
 // Reads: 0x83-0x89 (any address). Writes: 0x09 programs the full 1 KB (no reload); 0x03 programs only
 // the first 512 bytes and makes the firmware reload settings. The firmware itself only lets the host
@@ -56,7 +57,25 @@ export class BlockedError extends Error {
   }
 }
 
+/** The keyboard answered, but not in a form this app knows. */
+export class BadReplyError extends Error {}
+
+/** What the keyboard sent back for a few harmless reads: enough to add support, without copying its contents. */
+export interface ReplySample { address: string; waitMs: number; replies: string[] }
+
+/** Thrown when a keyboard can't be read at all, with samples of its answers for a report. */
+export class UnknownReplyError extends Error {
+  readonly samples: ReplySample[];
+  constructor(samples: ReplySample[]) {
+    super('The keyboard answers in a form this app doesn’t know yet');
+    this.name = 'UnknownReplyError';
+    this.samples = samples;
+  }
+}
+
 const hex = (n: number, w = 2) => n.toString(16).toUpperCase().padStart(w, '0');
+
+const isEcho = (reply: Uint8Array) => reply[0] === REPORT_CMD;
 
 export function parseReply(bytes: Uint8Array, cmd: number, addr: number): Uint8Array {
   const hi = addr >> 8;
@@ -64,8 +83,10 @@ export function parseReply(bytes: Uint8Array, cmd: number, addr: number): Uint8A
   let start: number;
   if (bytes[0] === REPORT_DATA && bytes[1] === cmd && bytes[2] === hi && bytes[3] === lo) start = HEADER;
   else if (bytes[0] === cmd && bytes[1] === hi && bytes[2] === lo) start = HEADER - 1;
-  else throw new Error(`Unexpected reply header ${[...bytes.slice(0, 8)].map((b) => hex(b)).join(' ')}`);
-  if (bytes.length < start + BLOCK_SIZE) throw new Error(`Reply too short (${bytes.length} bytes)`);
+  // another firmware version sends the command back as the header; see KeyboardLink.check
+  else if (isEcho(bytes) && bytes[1] === cmd && bytes[2] === hi && bytes[3] === lo) start = HEADER;
+  else throw new BadReplyError(`Unexpected reply header ${[...bytes.slice(0, 8)].map((b) => hex(b)).join(' ')}`);
+  if (bytes.length < start + BLOCK_SIZE) throw new BadReplyError(`Reply too short (${bytes.length} bytes)`);
   return bytes.slice(start, start + BLOCK_SIZE);
 }
 
@@ -76,7 +97,9 @@ const hasInput = (d: HidLike, id: number) =>
 
 export class KeyboardLink {
   /** everything known about this keyboard model (src/boards) */
-  readonly board: BoardProfile;
+  board: BoardProfile;
+  /** it answers with the command as the header: a firmware version nobody has checked writing on */
+  echoes = false;
   readonly id: string;
   /** blocks this layer will ever write, taken from the board's flash map */
   private readonly writable: Record<number, WritableRegion>;
@@ -115,6 +138,45 @@ export class KeyboardLink {
     // the typing interface isn't needed for settings, and some systems guard it more strictly
     for (const d of new Set(devices)) if (!needed.has(d) && !d.opened) await d.open().catch(() => {});
     return new KeyboardLink(cmd, data, devices);
+  }
+
+  /**
+   * The first read. Keyboards that answer in the other known form are opened read-only, and only when the data
+   * behind that header is recognisable. Anything else throws UnknownReplyError.
+   */
+  async check(): Promise<void> {
+    let page: Uint8Array;
+    try {
+      page = await this.readBlock(this.board.flash.settings);
+    } catch (err) {
+      throw err instanceof BadReplyError ? new UnknownReplyError(await this.sampleReplies()) : err;
+    }
+    if (!this.echoes) return;
+    if (!hasSignature(page, LIVE_HALF + 0x06)) throw new UnknownReplyError(await this.sampleReplies());
+    this.board = { ...this.board, verified: false, firmwarePlus: undefined };
+  }
+
+  /** Reads the settings page and the first key map twice each and keeps only the length and first bytes. */
+  sampleReplies(): Promise<ReplySample[]> {
+    return this.serial(async () => {
+      const out: ReplySample[] = [];
+      for (const addr of [this.board.flash.settings, this.board.flash.profiles[0]]) for (const waitMs of [0, 60]) {
+        const replies: string[] = [];
+        try {
+          await this.cmdDev.sendFeatureReport(REPORT_CMD, new Uint8Array([READ, addr >> 8, addr & 0xff, 0, 0]));
+          await new Promise((r) => setTimeout(r, waitMs));
+          for (let i = 0; i < 2; i++) {
+            const v = await this.dataDev.receiveFeatureReport(REPORT_DATA);
+            const b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+            replies.push(`${b.length} bytes: ${[...b.subarray(0, 40)].map((x) => hex(x)).join(' ')}`);
+          }
+        } catch (err) {
+          replies.push(String(err));
+        }
+        out.push({ address: `0x${hex(addr, 4)}`, waitMs, replies });
+      }
+      return out;
+    });
   }
 
   get name() { return this.board.name; }
@@ -160,7 +222,9 @@ export class KeyboardLink {
         try {
           await this.cmdDev.sendFeatureReport(REPORT_CMD, new Uint8Array([cmd, addr >> 8, addr & 0xff, 0, 0]));
           const view = await this.dataDev.receiveFeatureReport(REPORT_DATA);
-          const data = parseReply(new Uint8Array(view.buffer, view.byteOffset, view.byteLength), cmd, addr);
+          const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+          const data = parseReply(bytes, cmd, addr);
+          if (isEcho(bytes)) this.echoes = true;
           this.trace({ at: Date.now(), dir: 'read', cmd, addr, ok: true, note: attempt > 1 ? `retry ${attempt}` : 'ok' });
           return data;
         } catch (err) {

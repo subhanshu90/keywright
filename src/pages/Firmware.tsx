@@ -38,7 +38,8 @@ export function DeviceInspector() {
     if (!bytes) return;
     const firmware = analyseFirmware(bytes, { settings: board.flash.settings, factory: board.flash.factory });
     firmware.codeHash = await hashCode(bytes);
-    setReport(buildReport(link.devices, { profile: board.id === GENERIC_ID ? null : board.id, firmware }));
+    const replies = link.echoes ? await link.sampleReplies() : null;
+    setReport(buildReport(link.devices, { profile: board.id === GENERIC_ID ? null : board.id, firmware, replies }));
   };
 
   const backup = async () => {
@@ -69,7 +70,9 @@ export function DeviceInspector() {
         {!board.verified && (
           <div className="mt-4 flex gap-2.5 rounded-[14px] bg-amber/10 p-3.5 text-[12.5px] leading-relaxed text-fg-2">
             <TriangleAlert size={15} className="mt-0.5 shrink-0 text-amber" />
-            <span>This keyboard isn’t in the app yet, so everything is read-only. Scan it below and save the report; docs/BOARDS.md explains how to add it.</span>
+            <span>{board.id === GENERIC_ID
+              ? 'This keyboard isn’t in the app yet, so everything is read-only. Scan it below and save the report; docs/BOARDS.md explains how to add it.'
+              : 'This keyboard runs a firmware version the app hasn’t been tested with, so everything is read-only. Scan it below and send the report so support can be added.'}</span>
           </div>
         )}
       </motion.div>

@@ -33,6 +33,11 @@ SET feature 5   [05 84 D4 00 00 00]
 GET feature 6   [06 84 D4 00 84 00 00 00] + 1024 bytes of flash from 0xD400
 ```
 
+One Hydra 10 (same USB id, seen on Linux) starts its reply with the command it was sent instead:
+`[05 84 B4 00 00 00 06 00]`. The last two bytes are left over from the USB request (its length, 6), as in the stock
+firmware's own copy of the command. That points to another firmware version, so Keywright reads such keyboards but doesn't
+write to them, and only opens them when the settings signature is where it expects it.
+
 The whole 64 KB, boot loader included, reads this way in about a second *(verified)*.
 
 ### Writing

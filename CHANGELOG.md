@@ -4,6 +4,8 @@
 
 - When the computer refuses to open the keyboard, the app now says so and shows how to allow it on Linux, macOS or
   Windows, instead of only "Failed to open the device".
+- Keyboards whose firmware answers reads with a different header now open read-only. When the answer isn't
+  recognised at all, the app shows a report to send instead of an error code.
 - Connecting no longer fails when only the keyboard's typing interface is refused; settings don't need it.
 - The keyboard's shadow is soft in Safari too, including on iPhones, where it showed as a grey slab.
 - The start screen fits phones, and browsers without USB access get a button to send or copy the link instead of
