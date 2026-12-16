@@ -4,6 +4,7 @@ import type { Layout, PhysicalKey } from '../core/layouts';
 import { DEFAULT_BOARD, GENERIC_ID, autoLayout, type BoardProfile } from '../boards';
 import { decodeProfile, describe, sameAction, type Action, type KeyAssignment } from '../core/keymap';
 import type { LightState, Rgb } from '../three/effects';
+import { EFFECT_COUNT, activeParams } from '../core/settings';
 import { readLayout, readPalette } from '../core/customLighting';
 import { useLightingUi } from './ui';
 import type { Legend, LegendIcon } from '../three/Keyboard3D';
@@ -33,7 +34,7 @@ export function useCustomLighting() {
     const keyBlocks = (flash.perKey ?? []).map((a) => blocks.find((b) => b.addr === a)?.draft).filter((b): b is Uint8Array => !!b);
     return {
       /** the 7 colours of an effect on the current profile, or undefined when the board has no palette memory */
-      palette: (effect: number): Rgb[] | undefined => (pal ? readPalette(pal.draft, profile, effect) : undefined),
+      palette: (effect: number): Rgb[] | undefined => (pal && effect >= 1 && effect <= EFFECT_COUNT ? readPalette(pal.draft, profile, effect) : undefined),
       /** per-key layout n (378 bytes), or null */
       layout: (n: number) => (keyBlocks.length === (flash.perKey ?? []).length && keyBlocks.length ? readLayout(keyBlocks, n) : null),
       available: !!pal && keyBlocks.length > 0,
@@ -58,7 +59,7 @@ export function useLight(): LightState {
     else if (settings.custom && custom.available) {
       return { effect: 1, colour: 0, speed: 0, brightness: settings.custom.brightness, on: true, custom: custom.layout(settings.custom.slot) };
     } else {
-      const e = settings.effects[settings.effect - 1] ?? settings.effects[0];
+      const e = activeParams(settings);
       base = { effect: settings.effect, colour: e.colour, speed: e.speed, brightness: e.brightness, on: true };
     }
     const reverse = base.reverse ?? settings?.effects[base.effect - 1]?.reverse ?? false;

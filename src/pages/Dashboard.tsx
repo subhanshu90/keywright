@@ -5,7 +5,8 @@ import clsx from 'clsx';
 import { useStore } from '../state/store';
 import { useLayout } from '../state/derived';
 import { decodeProfile, sameAction } from '../core/keymap';
-import { EFFECTS, PRESETS } from '../three/effects';
+import { PRESETS, effectInfo } from '../three/effects';
+import { activeParams } from '../core/settings';
 import { stepTint, swatchFill } from '../ui/frame';
 import { Eyebrow, Kbd, StepDial, Switch, Tag, Tip, glide } from '../ui/kit';
 
@@ -45,8 +46,8 @@ export default function Overview() {
   const settings = s.settings!;
   const link = s.link!;
   const layout = useLayout();
-  const fx = EFFECTS[settings.effect - 1];
-  const p = settings.effects[settings.effect - 1];
+  const fx = effectInfo(settings.effect);
+  const p = activeParams(settings);
 
   const remapped = useMemo(() => {
     const prof = s.profiles[settings.profile];

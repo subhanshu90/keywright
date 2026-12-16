@@ -63,6 +63,9 @@ export const EFFECTS: EffectInfo[] = [
   E(20, 'Cross', 'A press shoots light up, down, left and right from the key.', { reactive: true }),
 ];
 
+/** An effect by number. Other firmware may run one this app doesn't know; that gets a plain name and no controls to trust. */
+export const effectInfo = (id: number): EffectInfo => EFFECTS[id - 1] ?? E(id, `Effect ${id}`, 'Keywright doesn’t know this effect. Pick another one to change it.', { ownColours: true, speedless: true });
+
 export interface LightState {
   effect: number; colour: number; speed: number; brightness: number; on: boolean;
   /** direction flag (colour byte bit 7): reverses 3, 6, 11, 14 (rainbow), 15 and 16; hides 4, 7, 13 and 20 */

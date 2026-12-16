@@ -55,10 +55,11 @@ export function parseSettings(page: Uint8Array): Settings | null {
   for (let e = 1; e <= EFFECT_COUNT; e++) {
     const sb = page[at + F.params + 2 * e + 1];
     const cb = page[at + F.params + 2 * e];
-    effects.push({ effect: e, colour: cb & 0x7f, speed: sb >> 4, brightness: sb & 0x0f, reverse: !!(cb & 0x80) });
+    // another firmware version may keep something else here, so values stay in the range the app can show
+    effects.push({ effect: e, colour: Math.min(cb & 0x7f, 7), speed: Math.min(sb >> 4, 4), brightness: Math.min(sb & 0x0f, 4), reverse: !!(cb & 0x80) });
   }
   const mode = page[at + F.customShown];
-  const customBrightness = Array.from({ length: 5 }, (_, n) => page[at + F.params + 2 * (0x20 + n) + 1] & 0x0f);
+  const customBrightness = Array.from({ length: 5 }, (_, n) => Math.min(page[at + F.params + 2 * (0x20 + n) + 1] & 0x0f, 4));
   const custom = page[at + F.customMode] !== 0 && mode >= 0x20 && mode <= 0x24 ? { slot: mode - 0x20, brightness: customBrightness[mode - 0x20] } : null;
   return {
     profile,
@@ -74,6 +75,9 @@ export function parseSettings(page: Uint8Array): Settings | null {
     effects,
   };
 }
+
+/** The running effect's values; a neutral set when the keyboard runs an effect this app doesn't know. */
+export const activeParams = (s: Settings): EffectParams => s.effects[s.effect - 1] ?? { effect: s.effect, colour: 7, speed: 0, brightness: 0 };
 
 export interface SettingsPatch {
   profile?: 0 | 1;

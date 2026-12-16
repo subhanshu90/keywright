@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { KeyboardLink, UnknownReplyError, parseReply } from './transport';
 import { createSimulatedKeyboard } from './simulator';
 import { buildReport } from './identify';
+import { activeParams, parseSettings } from './settings';
+import { effectInfo } from '../three/effects';
 
 /** Just enough flash to be recognised: the live settings signature and a marker in the key map. */
 function flash(signed = true) {
@@ -60,5 +62,19 @@ describe('keyboards that answer in another form', () => {
     expect(report.replies).toBe(samples);
     expect(report.notes.join(' ')).toMatch(/unknown form/);
     expect(sim.writes).toEqual([]);
+  });
+});
+
+describe('settings from a firmware that stores something else there', () => {
+  it('keeps every value in the range the app can show', () => {
+    const page = new Uint8Array(0x400).fill(0xff);
+    page.set([0x5a, 0xa5], 0x206); page[0x200] = 0;
+    const s = parseSettings(page)!;
+    for (const e of s.effects) expect([e.colour, e.speed, e.brightness]).toEqual([7, 4, 4]);
+    expect(Math.max(...s.customBrightness)).toBe(4);
+    expect(s.effect).toBe(0xff);
+    expect(activeParams(s)).toEqual({ effect: 0xff, colour: 7, speed: 0, brightness: 0 });
+    expect(effectInfo(s.effect).name).toBe('Effect 255');
+    expect(effectInfo(2).name).toBe('Breathing');
   });
 });

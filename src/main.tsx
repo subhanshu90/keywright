@@ -4,6 +4,7 @@ import { MotionConfig } from 'motion/react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import './index.css';
 import App from './App';
+import { CrashScreen } from './ui/CrashScreen';
 import { useStore } from './state/store';
 
 // installed app / offline use (production builds only)
@@ -18,7 +19,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MotionConfig reducedMotion="user">
       <Tooltip.Provider>
-        <App />
+        <CrashScreen><App /></CrashScreen>
       </Tooltip.Provider>
     </MotionConfig>
   </StrictMode>,
