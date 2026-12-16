@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import { BOARDS } from '../boards';
-import { KeyboardLink, type HidLike, type TraceEntry, type Notification } from '../core/transport';
+import { BlockedError, KeyboardLink, type HidLike, type TraceEntry, type Notification } from '../core/transport';
 import { createSimulatedKeyboard } from '../core/simulator';
 import { speaksByk916 } from '../core/identify';
+import { system } from '../core/platform';
 import type { PlusStatus } from '../core/firmwarePlus';
 import { saveBackup } from '../core/backups';
 import { usePrefs } from './prefs';
@@ -62,6 +63,8 @@ interface State {
   foreign: HidLike[] | null;
   /** a known wireless receiver was picked instead of the keyboard */
   receiver: { board: string; receiver: string } | null;
+  /** the computer refused to let the browser open this keyboard */
+  blocked: { vendorId: number; productId: number } | null;
 
   identifyAny(): Promise<void>;
   closeForeign(): void;
@@ -123,6 +126,22 @@ const FILTERS: HIDDeviceFilter[] = [
   // known receivers, so the browser lists them too and the app can explain what they can't do
   ...BOARDS.flatMap((b) => (b.receivers ?? []).map((r) => ({ vendorId: r.vendorId, productId: r.productId }))),
 ];
+
+/** Opens the picked keyboard. Linux may open it read-only, where only the first command fails, so try one there. */
+async function openLink(picked: HidLike[]) {
+  const link = await KeyboardLink.open(picked);
+  if (system() === 'linux') {
+    try { await link.readBlock(link.info.settings); } catch (err) { await link.close(); throw err; }
+  }
+  return link;
+}
+
+/** The keyboard behind a failed connection when the computer refused access, so the app can show how to allow it. */
+function blockedBy(err: unknown, picked: readonly { vendorId: number; productId: number }[]) {
+  if (err instanceof BlockedError) return err.device;
+  if (system() === 'linux' && (err as Error).name === 'NotAllowedError' && picked[0]) return { vendorId: picked[0].vendorId, productId: picked[0].productId };
+  return null;
+}
 
 /** The board and receiver a device belongs to, when it is a known wireless receiver. */
 export function receiverOf(devices: readonly { vendorId: number; productId: number }[]) {
@@ -186,6 +205,7 @@ export const useStore = create<State>((set, get) => {
     plus: null,
     foreign: null,
     receiver: null,
+    blocked: null,
     counts: {},
     chatter: {},
     maxHeld: 0,
@@ -351,13 +371,15 @@ export const useStore = create<State>((set, get) => {
       }
       try {
         await get().disconnect();
-        const link = await KeyboardLink.open(picked);
+        const link = await openLink(picked);
         await attach(link, 'device');
         if (!link.board.verified) {
           get().go('firmware');
           toast({ tone: 'info', title: 'Unrecognised keyboard', body: 'It speaks the same protocol, so it opened read-only. Scan it on the Device page and save a report.' });
         }
       } catch (err) {
+        const blocked = blockedBy(err, picked);
+        if (blocked) { set({ status: 'idle', blocked }); return; }
         toast({ tone: 'err', title: 'Could not open it', body: (err as Error).message });
       }
     },
@@ -422,16 +444,19 @@ export const useStore = create<State>((set, get) => {
         return;
       }
       set({ status: 'connecting', error: null });
+      let picked: HIDDevice[] = [];
       try {
-        const picked = await navigator.hid.requestDevice({ filters: FILTERS });
+        picked = await navigator.hid.requestDevice({ filters: FILTERS });
         if (!picked.length) { set({ status: get().link ? 'connected' : 'idle' }); return; }
         const rx = !speaksByk916(picked as unknown as HidLike[]) ? receiverOf(picked) : null;
         if (rx) { set({ status: get().link ? 'connected' : 'idle', receiver: rx }); return; }
         await get().disconnect();
-        const link = await KeyboardLink.open(picked as unknown as HidLike[]);
+        const link = await openLink(picked as unknown as HidLike[]);
         await attach(link, 'device');
         toast({ tone: 'ok', title: `${link.name} connected`, body: 'Wired · settings channel ready' });
       } catch (err) {
+        const blocked = blockedBy(err, picked);
+        if (blocked) { set({ status: 'idle', blocked }); return; }
         set({ status: 'error', error: (err as Error).message });
         toast({ tone: 'err', title: 'Could not connect', body: (err as Error).message });
         useUi.getState().set({ helpOpen: true });
@@ -444,7 +469,7 @@ export const useStore = create<State>((set, get) => {
       if (!granted.length) return;
       set({ status: 'connecting' });
       try {
-        const link = await KeyboardLink.open(granted as unknown as HidLike[]);
+        const link = await openLink(granted as unknown as HidLike[]);
         await attach(link, 'device');
         toast({ tone: 'ok', title: `${link.name} reconnected` });
       } catch {

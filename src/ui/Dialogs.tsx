@@ -7,8 +7,9 @@ import { useStore } from '../state/store';
 import { usePrefs, type Performance } from '../state/prefs';
 import { useUi, APP_VERSION } from '../state/ui';
 import { ISSUES_URL, REPO_URL } from '../config';
+import { LINUX_RULE_FILE, linuxAllowCommand, system } from '../core/platform';
 import { useFinish, useTheme, type Finish, type ThemePref } from './theme';
-import { Button, Eyebrow, IconButton, Kbd, Row, Segmented, Switch } from './kit';
+import { Button, CopyLine, Eyebrow, IconButton, Kbd, Row, Segmented, Switch } from './kit';
 
 /** `locked` hides the close button and ignores Esc and outside clicks, for steps that must not vanish by accident. */
 export function Sheet({ open, onClose, title, description, children, width = 520, locked }: {
@@ -149,6 +150,52 @@ export function HelpDialog() {
           </li>
         ))}
       </ol>
+    </Sheet>
+  );
+}
+
+/** The browser was given the keyboard, but the computer refused to open it. What to do depends on the system. */
+export function BlockedDialog() {
+  const blocked = useStore((s) => s.blocked);
+  const connect = useStore((s) => s.connect);
+  const close = () => useStore.setState({ blocked: null });
+  const os = system();
+  const steps: [string, ReactNode][] = !blocked ? [] : os === 'linux' ? [
+    ['Run this in a terminal.', <><div className="mb-2 mt-2"><CopyLine text={linuxAllowCommand(blocked)} /></div>It asks for your password, because only an administrator can change this.</>],
+    ['Unplug the keyboard and plug it back in.', 'The change applies when it’s connected again.'],
+    ['Connect again.', 'Still blocked? Browsers installed as a Snap often can’t reach keyboards at all. Use your system’s own package or the download from the browser’s website.'],
+  ] : os === 'mac' ? [
+    ['Open System Settings, then Privacy & Security, then Input Monitoring.', 'macOS wants your permission before any app can open a keyboard.'],
+    ['Turn on your browser.', 'If it isn’t in the list, add it with the + button.'],
+    ['Quit the browser, open it again and connect.', 'Use Quit, not just the red button. The permission only applies after a restart.'],
+  ] : [
+    ['Close other keyboard software.', 'Lighting apps or the maker’s own program can keep the keyboard to themselves.'],
+    ['Unplug the keyboard and plug it back in.', 'Use a port on the computer itself if it’s on a hub.'],
+    ['Restart the browser and connect again.', 'Close every window of it first.'],
+  ];
+  return (
+    <Sheet open={!!blocked} onClose={close} width={560} title="Your computer is blocking the keyboard"
+      description={os === 'linux' ? 'Linux doesn’t let browsers open a keyboard until you allow it. You only do this once.' : os === 'mac' ? 'It needs a permission that’s off by default.' : 'The browser found it but wasn’t allowed to open it.'}>
+      <ol className="flex flex-col gap-4 pt-2">
+        {steps.map(([title, body], i) => (
+          <li key={title} className="flex gap-3.5">
+            <span className="num flex size-6 shrink-0 items-center justify-center rounded-full bg-ink/[0.07] font-mono text-[11px] text-fg-2">{i + 1}</span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-medium">{title}</div>
+              <div className="mt-0.5 text-[12.5px] leading-relaxed text-fg-3">{body}</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="mt-5 flex flex-col gap-2 rounded-[16px] bg-ink/[0.04] px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">
+        {os === 'linux' && <p>This lets the programs you run talk to this keyboard directly, including reading what you type on it. To undo it, delete <span className="break-words font-mono text-[11.5px] text-fg-2">{LINUX_RULE_FILE}</span>.</p>}
+        {os === 'mac' && <p>This permission also lets the browser see what you type in other apps. You can turn it off again when you’re done here.</p>}
+        <p><span className="text-fg-2">On a work or school computer?</span> Its security settings can block this too. Check with your IT team before you change anything.</p>
+      </div>
+      <div className="mt-5 flex justify-end gap-2">
+        <Button tone="ghost" onClick={close}>Close</Button>
+        <Button tone="primary" onClick={() => { close(); void connect(); }}>Connect again</Button>
+      </div>
     </Sheet>
   );
 }

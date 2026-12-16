@@ -2,7 +2,7 @@
 // The app never writes firmware itself. It builds the file locally, then steps aside while the tool runs.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { BatteryFull, Cable, Check, CircleAlert, Copy, Download, ExternalLink, FlaskConical, Plug, Unplug } from 'lucide-react';
+import { BatteryFull, Cable, Check, CircleAlert, Download, ExternalLink, FlaskConical, Plug, Unplug } from 'lucide-react';
 import clsx from 'clsx';
 import { useStore } from '../state/store';
 import { useUi } from '../state/ui';
@@ -10,7 +10,7 @@ import { applyPatch, patchState, sha256, toIspForm } from '../core/plusPatch';
 import { saveBackup } from '../core/backups';
 import { isMac } from '../core/platform';
 import { Sheet } from '../ui/Dialogs';
-import { Button, Tag, glide } from '../ui/kit';
+import { Button, CopyLine, Tag, glide } from '../ui/kit';
 
 const SINOWISP = 'https://github.com/carlossless/sinowisp/releases';
 const RESTART_SECONDS = 20;
@@ -161,16 +161,6 @@ function Build({ removing, built, setBuilt, onDevice, onNext }: { removing: bool
 
 const command = (device: string, file: string) => `${isWindows ? '.\\sinowisp.exe' : './sinowisp'} write -d ${device} --format bin ${file}`;
 
-function Command({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="well flex items-center gap-2 rounded-[14px] py-2 pl-4 pr-2">
-      <code className="min-w-0 flex-1 break-all py-1 font-mono text-[12px] leading-relaxed">{text}</code>
-      <Button size="sm" tone="ghost" icon={copied ? <Check size={14} /> : <Copy size={14} />} onClick={() => { void navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }); }}>{copied ? 'Copied' : 'Copy'}</Button>
-    </div>
-  );
-}
-
 function Recovery({ built, device }: { built: Built; device: string }) {
   return (
     <details className="group mt-4 rounded-[14px] bg-ink/[0.03] px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">
@@ -178,7 +168,7 @@ function Recovery({ built, device }: { built: Built; device: string }) {
       <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-4">
         <li><span className="text-fg-2">An error before “Writing”:</span> nothing was changed. Check the cable and run the command again.</li>
         <li><span className="text-fg-2">An error while writing or verifying:</span> leave the keyboard plugged in and run the same command again. The part that accepts new firmware isn’t touched by the write.</li>
-        <li><span className="text-fg-2">To undo everything,</span> run the command with the other file:<div className="mt-1.5"><Command text={command(device, built.spare)} /></div></li>
+        <li><span className="text-fg-2">To undo everything,</span> run the command with the other file:<div className="mt-1.5"><CopyLine text={command(device, built.spare)} /></div></li>
       </ul>
     </details>
   );
@@ -191,7 +181,7 @@ function Write({ built, device, onNext, onLeave }: { built: Built; device: strin
         <li className="flex gap-3"><Num n={1} /><div className="min-w-0 flex-1">Download sinowisp and put it in the same folder as the two files you saved.
           <div className="mt-2"><a href={SINOWISP} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12.5px] font-medium shadow-[inset_0_0_0_1px_rgb(var(--ink-rgb)/0.14)] hover:bg-ink/[0.05]">sinowisp downloads <ExternalLink size={13} /></a></div></div></li>
         <li className="flex gap-3"><Num n={2} /><div className="min-w-0 flex-1">Open a {isWindows ? 'PowerShell' : isMac() ? 'Terminal' : 'terminal'} window in that folder and run:
-          <div className="mt-2"><Command text={command(device, built.target)} /></div></div></li>
+          <div className="mt-2"><CopyLine text={command(device, built.target)} /></div></div></li>
         <li className="flex gap-3"><Num n={3} /><div className="min-w-0 flex-1">Wait until it says <span className="font-medium">“Successfully wrote 61440 bytes”</span>.</div></li>
       </ol>
       <div className="mt-5 rounded-[16px] bg-amber/[0.08] px-4 py-3 text-[12.5px] leading-relaxed text-fg-2">

@@ -46,6 +46,16 @@ export interface TraceEntry {
 
 export interface Notification { type: number; sub: number; code: number }
 
+/** The user picked the keyboard, but the computer refused to let the browser open it. */
+export class BlockedError extends Error {
+  readonly device: { vendorId: number; productId: number };
+  constructor(d: { vendorId: number; productId: number }, cause: unknown) {
+    super('The computer did not let the browser open the keyboard', { cause });
+    this.name = 'BlockedError';
+    this.device = { vendorId: d.vendorId, productId: d.productId };
+  }
+}
+
 const hex = (n: number, w = 2) => n.toString(16).toUpperCase().padStart(w, '0');
 
 export function parseReply(bytes: Uint8Array, cmd: number, addr: number): Uint8Array {
@@ -96,7 +106,14 @@ export class KeyboardLink {
     const cmd = both ?? devices.find((d) => hasFeature(d, REPORT_CMD));
     const data = both ?? devices.find((d) => hasFeature(d, REPORT_DATA));
     if (!cmd || !data) throw new Error('This keyboard does not expose the BYK916 settings reports');
-    for (const d of new Set(devices)) if (!d.opened) await d.open();
+    const needed = new Set([cmd, data]);
+    try {
+      for (const d of needed) if (!d.opened) await d.open();
+    } catch (err) {
+      throw (err as Error).name === 'NotAllowedError' ? new BlockedError(cmd, err) : err;
+    }
+    // the typing interface isn't needed for settings, and some systems guard it more strictly
+    for (const d of new Set(devices)) if (!needed.has(d) && !d.opened) await d.open().catch(() => {});
     return new KeyboardLink(cmd, data, devices);
   }
 

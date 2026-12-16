@@ -39,6 +39,17 @@ Keywright is an independent project, not affiliated with Portronics, BY Tech or 
 
 - Chrome, Edge or Opera on a desktop computer (WebHID).
 - The keyboard connected by USB cable in wired mode. On the Hydra 10, Fn + Tab switches modes.
+- **Linux:** keyboards are closed to browsers until you allow yours. Run this once, then unplug the keyboard and
+  plug it back in (the IDs are the Hydra 10's):
+
+  ```
+  echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="258a", ATTRS{idProduct}=="0049", MODE="0660", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/60-keywright.rules && sudo udevadm control --reload-rules
+  ```
+
+  Programs you run can then talk to this keyboard directly, including reading what you type on it. Delete the file
+  to undo it. Browsers installed as a Snap may still be blocked.
+- **macOS:** turn on your browser under System Settings → Privacy & Security → Input Monitoring, then quit and
+  reopen it.
 
 ## Running it
 

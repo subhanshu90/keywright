@@ -5,6 +5,7 @@ import * as RSwitch from '@radix-ui/react-switch';
 import * as RToggle from '@radix-ui/react-toggle-group';
 import * as RTooltip from '@radix-ui/react-tooltip';
 import clsx from 'clsx';
+import { Check, Copy } from 'lucide-react';
 
 export const spring = { type: 'spring', stiffness: 520, damping: 40, mass: 0.7 } as const;
 export const glide = { type: 'spring', duration: 0.55, bounce: 0 } as const;
@@ -273,6 +274,17 @@ export function Tip({ label, children, side = 'top' }: { label: ReactNode; child
 // ---------------------------------------------------------------- layout pieces
 
 /** One block of the inspector panel. */
+/** A command to run elsewhere, with a copy button. */
+export function CopyLine({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="well flex items-center gap-2 rounded-[14px] py-2 pl-4 pr-2">
+      <code className="min-w-0 flex-1 select-text py-1 font-mono text-[12px] leading-relaxed [font-variant-ligatures:none] [overflow-wrap:anywhere]">{text}</code>
+      <Button size="sm" tone="ghost" icon={copied ? <Check size={14} /> : <Copy size={14} />} onClick={() => { void navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }); }}>{copied ? 'Copied' : 'Copy'}</Button>
+    </div>
+  );
+}
+
 export function Section({ title, right, children, className }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <motion.section variants={item} className={clsx('px-6 py-5', className)}>

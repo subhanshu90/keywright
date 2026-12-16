@@ -6,7 +6,7 @@ import { useLight } from './state/derived';
 import { TopBar, Toasts, NAV } from './ui/shell';
 import CommandPalette from './ui/CommandPalette';
 import { ForeignDialog } from './ui/Report';
-import { HandoffOverlay, HelpDialog, ReceiverDialog, SettingsDialog, WelcomeDialog } from './ui/Dialogs';
+import { BlockedDialog, HandoffOverlay, HelpDialog, ReceiverDialog, SettingsDialog, WelcomeDialog } from './ui/Dialogs';
 import { useUi } from './state/ui';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { IconButton } from './ui/kit';
@@ -170,6 +170,7 @@ export default function App() {
       <SettingsDialog />
       <WelcomeDialog />
       <HelpDialog />
+      <BlockedDialog />
       <PlusInstall />
       <ReceiverDialog />
       <HandoffOverlay />
